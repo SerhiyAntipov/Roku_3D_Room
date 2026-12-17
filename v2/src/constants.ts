@@ -41,3 +41,11 @@ export const SKY_ROLL_MAX_DEG = 15; // крен: більші кути потр�
 export const SKY_PITCH_MAX_DEG = 10; // тангаж: зсув неба = FOV * tan(pitch)
 export const SKY_ROLL_PERIOD_S = 8;
 export const SKY_PITCH_PERIOD_S = 6;
+
+// --- Крок 1: фронтальна стіна (комірка 1×1, висота 1, тайл 64×64) ---
+export const WALL_CELL = 1; // ширина комірки карти, одиниці світу
+export const WALL_HEIGHT = 1; // висота стіни, одиниці світу (камера на рівні очей = середина висоти)
+export const WALL_TEX_PX = 64; // сторона текстури стіни
+export const WALL_Z_MIN = 1.2; // найближча відстань до стіни
+export const WALL_Z_MAX = 6; // найдальша відстань
+export const WALL_Z_PERIOD_S = 10; // період руху вперед-назад
