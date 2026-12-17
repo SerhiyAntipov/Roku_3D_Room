@@ -1,0 +1,7 @@
+# Local AI-context breadcrumb (rk update-ai-context)
+.roku/
+node_modules/
+dist/
+dist-dev/
+dist-build/
+out/

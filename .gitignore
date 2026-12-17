@@ -1,0 +1,13 @@
+# Залежності і збірки
+node_modules/
+dist/
+dist-dev/
+dist-build/
+out/
+.roku/
+*.zip
+
+# Секрети: не комітити
+doc/constants.brs
+v1/.vscode/
+v2/.vscode/
