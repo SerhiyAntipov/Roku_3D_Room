@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT
 
 <component name="BaseAppScene" extends="Scene" backExitsScene="true">
     <children>
-        <StripWallTest id="v2" />
+        <CorridorTest id="v2" />
     </children>
     <script type="text/brightscript" uri="BaseAppScene.brs" />
 </component>
