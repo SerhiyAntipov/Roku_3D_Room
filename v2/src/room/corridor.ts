@@ -1,7 +1,7 @@
 // Карта коридору: стіни як відрізки у світових координатах (x вправо, z вперед).
 // Напрямок відрізка A -> B вибраний так, щоб видима сторона йшла зліва направо на екрані (інакше це задня сторона стіни).
 
-import { CORRIDOR_HALF_WIDTH, CORRIDOR_LENGTH, WALL_TEX_PX, WALL_TILE_H_PX } from "../constants";
+import { CORRIDOR_HALF_WIDTH, CORRIDOR_LENGTH, WALL_TEX_H_PX, WALL_TEX_PX } from "../constants";
 
 export type TexKind = "brick" | "testBL" | "testTR";
 
@@ -26,9 +26,9 @@ export const WALLS: WallDef[] = [
     { ax: -HW, az: LEN, bx: HW, bz: LEN, cells: 2 * HW, kind: c => (c === 0 ? "testBL" : "testTR") } // торцева
 ];
 
-/** Ім'я набору текстур для висоти тайла (= висота кімнати). */
+/** Ім'я набору текстур за висотою файлу текстури (WALL_TEX_H_PX). */
 export function texName(kind: TexKind): string {
-    const H = WALL_TILE_H_PX;
+    const H = WALL_TEX_H_PX;
     const square = H === WALL_TEX_PX;
     if (kind === "brick") {
         return square ? "wall_brick_64" : `wall_brick_64x${H}`;

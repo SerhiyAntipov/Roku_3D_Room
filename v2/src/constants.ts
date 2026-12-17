@@ -10,7 +10,7 @@ export const ARTS_BASE_URL = "http://192.168.0.100/cdn/v_1_0_1_3D_Room/";
 // export const ARTS_BASE_URL = "https://cdn.slotstv.xyz/games/slots1/v_1_0_1_3D_Room/";
 export const RETRY_FILE_DOWNLOAD_NUM = 3;
 // Версія арт-файлів: додається до URL як ?v=. Roku кешує навіть невдалі відповіді (404) за URL, тому після зміни/додавання файлів на CDN версію треба збільшувати.
-export const ASSET_VERSION = "2";
+export const ASSET_VERSION = "4";
 
 // --- Екран: цільова роздільність 1280x720 (manifest ui_resolutions=hd) ---
 // Внутрішня роздільність рендера для тестів: 1280x720 або 1024x576.
@@ -51,6 +51,7 @@ export const WALL_CELL = 1; // ширина комірки карти, один�
 export const WALL_HEIGHT = 1; // висота однієї комірки, одиниці світу
 export const WALL_TEX_PX = 64; // пікселів текстури на комірку (щільність: ширина 64 px на комірку, висота 64 px на комірку)
 export const ROOM_HEIGHT_WORLD = ROOM_HEIGHT_CELLS * WALL_HEIGHT; // висота кімнати, одиниці світу
+export const WALL_TEX_H_PX: number = 128; // висота ФАЙЛУ текстури стіни (імена wall_*_64x<висота>). Може відрізнятись від висоти кімнати: тоді текстура розтягується/стискається по вертикалі
 export const WALL_TILE_H_PX = WALL_TEX_PX * ROOM_HEIGHT_CELLS; // висота текстури стіни = на всю висоту кімнати (64, 128, 192, ...)
 export const WALL_CELLS = 8; // кількість комірок у ряду фронтальної стіни (підряд по X)
 export const WALL_ROWS = ROOM_HEIGHT_CELLS; // для старої сцени фронтальної стіни: рядів тайлів 64×64 (виводиться з висоти кімнати)
@@ -73,12 +74,17 @@ export const STRIP_CAM_Z_AMP = 0.6;
 export const STRIP_TILE_H_PX = WALL_TILE_H_PX; // тайл смуг на всю висоту кімнати (виводиться з ROOM_HEIGHT_CELLS)
 
 // --- Крок 4: коридор ---
-export const CORRIDOR_HALF_WIDTH = 1; // півширина коридору, комірки (ширина = 2)
-export const CORRIDOR_LENGTH = 12; // довжина коридору, комірки
+// Коридор масштабується РІВНОМІРНО разом із висотою кімнати (еталон: висота 2 = ширина 2, довжина 12), щоб форма на екрані
+// не залежала від висоти: торцева стіна завжди квадрат (ширина = висота), змінюється лише текстура (її щільність і піксельність).
+export const CORRIDOR_REF_HEIGHT_CELLS = 2; // еталонна висота, для якої задані розміри нижче
+export const CORRIDOR_SCALE_WITH_HEIGHT = true; // false: розміри коридору не залежать від висоти кімнати
+export const CORRIDOR_SCALE = CORRIDOR_SCALE_WITH_HEIGHT ? ROOM_HEIGHT_CELLS / CORRIDOR_REF_HEIGHT_CELLS : 1;
+export const CORRIDOR_HALF_WIDTH = 1 * CORRIDOR_SCALE; // півширина коридору, комірки (ширина = 2 × при еталонній висоті)
+export const CORRIDOR_LENGTH = Math.round(12 * CORRIDOR_SCALE); // довжина коридору, комірки
 export const STEP_MAX_PX = 12; // ліміт ступеня між сусідніми смугами, px: комірка ділиться на найменшу кількість смуг (1/2/4/8/16), при якій (різниця висот країв комірки / кількість смуг) <= ліміту
 export const STEP_HYST = 0.8; // гістерезис: на грубіший рівень комірка переходить, лише коли ступінь <= STEP_MAX_PX * STEP_HYST (проти миготіння на межі)
-export const CORRIDOR_CAM_Z_MIN = 0.5; // камера їздить вперед-назад між цими значеннями (комірки)
-export const CORRIDOR_CAM_Z_MAX = 9.5;
+export const CORRIDOR_CAM_Z_MIN = 0.5 * CORRIDOR_SCALE; // камера їздить вперед-назад між цими значеннями (комірки)
+export const CORRIDOR_CAM_Z_MAX = 9.5 * CORRIDOR_SCALE;
 export const CORRIDOR_CAM_Z_PERIOD_S = 24;
-export const CORRIDOR_CAM_X_AMP = 0.35;
+export const CORRIDOR_CAM_X_AMP = 0.35 * CORRIDOR_SCALE;
 export const CORRIDOR_CAM_YAW_AMP_DEG = 10;

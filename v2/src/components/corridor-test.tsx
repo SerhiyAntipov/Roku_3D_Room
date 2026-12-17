@@ -20,14 +20,15 @@ import {
     CORRIDOR_CAM_Z_PERIOD_S,
     FOV,
     NEAR_PLANE,
+    ROOM_HEIGHT_CELLS,
     ROOM_HEIGHT_WORLD,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
     SEAM_OVERLAP_PX,
     STEP_HYST,
     STEP_MAX_PX,
-    STRIP_TILE_H_PX,
     UI_SCALE,
+    WALL_TEX_H_PX,
     WALL_CELL,
     WALL_TEX_PX
 } from "../constants";
@@ -81,7 +82,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = () => {
     const shown: boolean[][] = LEVELS.map(l => new Array(NCELLS * l.n).fill(false)); // збігається з visible={false} у JSX
     const cur: number[] = new Array(NCELLS).fill(-1); // поточний рівень комірки, -1 = прихована
     const [hud, setHud] = createSignal("FPS -");
-    console.log(`[v2] build=${APP_BUILD} res=${SCREEN_WIDTH}x${SCREEN_HEIGHT} scene=corridor cells=${NCELLS} nodes=${NODES} tileH=${STRIP_TILE_H_PX} stepMax=${STEP_MAX_PX}`);
+    console.log(`[v2] build=${APP_BUILD} res=${SCREEN_WIDTH}x${SCREEN_HEIGHT} scene=corridor cells=${NCELLS} nodes=${NODES} roomH=${ROOM_HEIGHT_CELLS} texH=${WALL_TEX_H_PX} stepMax=${STEP_MAX_PX}`);
 
     let running = true;
     const t0 = Date.now();
@@ -265,7 +266,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = () => {
                                 }}
                                 visible={false}
                                 width={l.w}
-                                height={STRIP_TILE_H_PX}
+                                height={WALL_TEX_H_PX}
                                 uri={levelUri(cell.name, L, k)}
                             />
                         ))
