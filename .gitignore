@@ -17,3 +17,7 @@ __pycache__/
 # Jest
 test-results/
 coverage/
+
+# Референсні зображення чужих карт: не комітити (авторські права)
+doc/maps/Episode*
+doc/maps/*.webp
