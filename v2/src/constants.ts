@@ -10,7 +10,7 @@ export const ARTS_BASE_URL = "http://192.168.0.100/cdn/v_1_0_1_3D_Room/";
 // export const ARTS_BASE_URL = "https://cdn.slotstv.xyz/games/slots1/v_1_0_1_3D_Room/";
 export const RETRY_FILE_DOWNLOAD_NUM = 3;
 // Версія арт-файлів: додається до URL як ?v=. Roku кешує навіть невдалі відповіді (404) за URL, тому після зміни/додавання файлів на CDN версію треба збільшувати.
-export const ASSET_VERSION = "6";
+export const ASSET_VERSION = "8";
 
 // --- Екран: цільова роздільність 1280x720 (manifest ui_resolutions=hd) ---
 // Внутрішня роздільність рендера для тестів: 1280x720 або 1024x576.
@@ -91,4 +91,8 @@ export const CORRIDOR_CAM_X_AMP = 0.35 * CORRIDOR_SCALE;
 export const CORRIDOR_CAM_YAW_AMP_DEG = 10;
 
 // Розміри текстур (ШxВ), для яких на CDN є двері (door_<ШxВ>.webp і смуги); для інших розмірів двері замінюються цеглою
-export const DOOR_TEX_SIZES: string[] = ["128x256"];
+export const DOOR_TEX_SIZES: string[] = ["128x256", "64x128"];
+
+// Рівні поділу комірки: кількість смуг на комірку для кожного рівня, від тонкого до грубого (останній 1 = цілий постер).
+// Ширина смуги у файлі = WALL_TEX_W_PX / n, тому нарізки на CDN мають бути для всіх цих n.
+export const LEVEL_STRIPS: number[] = [16, 8, 4, 2, 1];

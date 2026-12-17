@@ -19,6 +19,7 @@ import {
     CORRIDOR_CAM_Z_MIN,
     CORRIDOR_CAM_Z_PERIOD_S,
     FOV,
+    LEVEL_STRIPS,
     NEAR_PLANE,
     ROOM_HEIGHT_CELLS,
     ROOM_HEIGHT_WORLD,
@@ -46,8 +47,8 @@ const CX = SCREEN_WIDTH / 2;
 const CY = SCREEN_HEIGHT / 2;
 const DEG = Math.PI / 180;
 
-// Рівні від тонкого (0) до грубого (4): n смуг на комірку, ширина смуги w px у файлі = ширина текстури / n
-const LEVELS = [16, 8, 4, 2, 1].map(n => ({ n, w: WALL_TEX_W_PX / n }));
+// Рівні від тонкого (0) до грубого (5): n смуг на комірку, ширина смуги w px у файлі = ширина текстури / n
+const LEVELS = LEVEL_STRIPS.map(n => ({ n, w: WALL_TEX_W_PX / n }));
 const NL = LEVELS.length;
 
 interface Cell {
@@ -232,7 +233,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = () => {
         framesThisSec++;
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
-            setHud(`FPS ${framesThisSec}  z ${camZ.toFixed(1)}  yaw ${(yaw / DEG).toFixed(0)}  вузлів ${visibleCount}  комірок за рівнями(16/8/4/2/1) ${lv}`);
+            setHud(`FPS ${framesThisSec}  z ${camZ.toFixed(1)}  yaw ${(yaw / DEG).toFixed(0)}  вузлів ${visibleCount}  комірок за рівнями(${LEVEL_STRIPS.join("/")}) ${lv}`);
             console.log(`[v2] fps=${framesThisSec} setMs=${tSet} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)}`);
             framesThisSec = 0;
             tSet = 0;
