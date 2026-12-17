@@ -46,6 +46,9 @@ export const SKY_PITCH_PERIOD_S = 6;
 export const WALL_CELL = 1; // ширина комірки карти, одиниці світу
 export const WALL_HEIGHT = 1; // висота стіни, одиниці світу (камера на рівні очей = середина висоти)
 export const WALL_TEX_PX = 64; // сторона текстури стіни
-export const WALL_Z_MIN = 1.2; // найближча відстань до стіни
-export const WALL_Z_MAX = 6; // найдальша відстань
+export const WALL_CELLS = 8; // кількість комірок у фронтальній стіні (підряд по X)
+export const WALL_Z_MIN = 2.5; // найближча відстань до стіни
+export const WALL_Z_MAX = 9; // найдальша відстань
 export const WALL_Z_PERIOD_S = 10; // період руху вперед-назад
+export const CAM_X_AMP = 1.5; // хитання камери вздовж стіни, одиниці світу
+export const CAM_X_PERIOD_S = 14;
