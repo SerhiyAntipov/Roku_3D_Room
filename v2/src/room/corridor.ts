@@ -1,7 +1,7 @@
 // Карта коридору: стіни як відрізки у світових координатах (x вправо, z вперед).
 // Напрямок відрізка A -> B вибраний так, щоб видима сторона йшла зліва направо на екрані (інакше це задня сторона стіни).
 
-import activeMap from "../map/data/bunker1.json"; // активна карта (corridor1.json або bunker1.json); пізніше вантажиться з CDN
+import activeMap from "../map/data/bunker1.json"; // вбудована запасна карта
 import { compileMap } from "../map/compile";
 import type { CompiledLevel, CompiledMap, MapJson } from "../map/types";
 import { DOOR_TEX_SIZES, WALL_TEX_H_PX, WALL_TEX_W_PX } from "../constants";
@@ -20,31 +20,87 @@ export interface WallDef {
     kind: (cell: number) => TexKind; // яка текстура в комірці
 }
 
-// Карта береться з модуля карт (src/map): JSON → компілятор → відрізки. Зараз вбудована карта corridor1.
-// Далі карти завантажуватимуться з CDN (поки вбудована).
-const compiled = compileMap(activeMap as MapJson, { knownTextures: KNOWN_TEXTURES });
-for (const issue of compiled.issues) {
-    console.log(`[v2] map ${issue.severity}: ${issue.message}${issue.col !== undefined ? ` (col ${issue.col}, row ${issue.row})` : ""}`);
+// Карта береться з модуля карт (src/map): JSON → компілятор → відрізки. Основна карта вантажиться з CDN (map/load.ts),
+// вбудована bunker1 лишається запасною, якщо CDN недоступний або карта некоректна.
+const embedded = compileMap(activeMap as MapJson, { knownTextures: KNOWN_TEXTURES });
+for (const issue of embedded.issues) {
+    console.log(`[v2] embedded map ${issue.severity}: ${issue.message}${issue.col !== undefined ? ` (col ${issue.col}, row ${issue.row})` : ""}`);
 }
-if (compiled.map === undefined) {
-    throw new Error("Карта некоректна, див. повідомлення вище");
+if (embedded.map === undefined) {
+    throw new Error("Вбудована карта некоректна, див. повідомлення вище");
+}
+export const EMBEDDED_MAP: CompiledMap = embedded.map;
+
+/** Дані активного поверху карти для сцени: відрізки стін, двері, старт. */
+export interface MapData {
+    MAP: CompiledMap;
+    LEVEL: CompiledLevel;
+    WALLS: WallDef[];
+    START: { x: number; z: number; yawDeg: number };
+    DOOR_CELLS: { col: number; row: number }[];
+    /** Грань -> номер комірки дверей (-1, якщо грань не двері). */
+    FACE_DOOR: number[];
+    findDoors: () => DoorInfo[];
 }
 
-export const MAP: CompiledMap = compiled.map;
-export const LEVEL: CompiledLevel = MAP.levels[0]; // активний поверх (поверхи як шари: перемикання пізніше)
+export interface DoorInfo {
+    cell: number; // глобальний індекс грані (порядок: стіни за порядком у WALLS, комірки за номером)
+    id: number; // номер комірки дверей (усі грані однієї комірки відкриваються разом)
+    x: number; // центр грані дверей у світових координатах
+    z: number;
+    nx: number; // нормаль видимої сторони (у бік гравця)
+    nz: number;
+}
 
-export const WALLS: WallDef[] = LEVEL.walls.map(w => ({
-    ax: w.ax,
-    az: w.az,
-    bx: w.bx,
-    bz: w.bz,
-    cells: w.cells,
-    kind: c => w.kinds[c] as TexKind
-}));
-
-/** Старт гравця й межі прохідної області (для колізій) з карти. */
-export const START = LEVEL.start ?? { x: 0, z: 0, yawDeg: 0 };
-export const BOUNDS = LEVEL.bounds;
+/** Будує дані сцени з компільованої карти (поверх за замовчуванням 0; поверхи як шари: перемикання пізніше). */
+export function buildMapData(map: CompiledMap, levelIndex = 0): MapData {
+    const level = map.levels[levelIndex];
+    const walls: WallDef[] = level.walls.map(w => ({
+        ax: w.ax,
+        az: w.az,
+        bx: w.bx,
+        bz: w.bz,
+        cells: w.cells,
+        kind: c => w.kinds[c] as TexKind
+    }));
+    const doorCells: { col: number; row: number }[] = [];
+    const faceDoor: number[] = [];
+    const ids = new Map<string, number>();
+    for (const w of level.walls) {
+        for (let c = 0; c < w.cells; c++) {
+            if (w.kinds[c] !== "door") {
+                faceDoor.push(-1);
+                continue;
+            }
+            const ref = w.cellRefs[c];
+            const key = `${ref.col},${ref.row}`;
+            let id = ids.get(key);
+            if (id === undefined) {
+                id = doorCells.length;
+                ids.set(key, id);
+                doorCells.push({ col: ref.col, row: ref.row });
+            }
+            faceDoor.push(id);
+        }
+    }
+    const findDoors = (): DoorInfo[] => {
+        const doors: DoorInfo[] = [];
+        let ci = 0;
+        for (const w of walls) {
+            const dx = w.bx - w.ax;
+            const dz = w.bz - w.az;
+            const len = Math.hypot(dx, dz);
+            for (let c = 0; c < w.cells; c++, ci++) {
+                if (w.kind(c) === "door") {
+                    const t = (c + 0.5) / w.cells;
+                    doors.push({ cell: ci, id: faceDoor[ci], x: w.ax + dx * t, z: w.az + dz * t, nx: dz / len, nz: -dx / len });
+                }
+            }
+        }
+        return doors;
+    };
+    return { MAP: map, LEVEL: level, WALLS: walls, START: level.start ?? { x: 0, z: 0, yawDeg: 0 }, DOOR_CELLS: doorCells, FACE_DOOR: faceDoor, findDoors };
+}
 
 /** Ім'я набору текстур за висотою файлу текстури (WALL_TEX_H_PX). */
 export function texName(kind: TexKind): string {
@@ -63,55 +119,4 @@ export function texName(kind: TexKind): string {
         return `wall_brick_${size}`;
     }
     return kind === "testBL" ? `wall_test_bl_${size}` : `wall_test_tr_${size}`;
-}
-
-export interface DoorInfo {
-    cell: number; // глобальний індекс грані (порядок: стіни за порядком у WALLS, комірки за номером)
-    id: number; // номер комірки дверей (усі грані однієї комірки відкриваються разом)
-    x: number; // центр грані дверей у світових координатах
-    z: number;
-    nx: number; // нормаль видимої сторони (у бік гравця)
-    nz: number;
-}
-
-/** Комірки дверей карти (col, row) і відображення грань -> номер комірки дверей (-1, якщо грань не двері). */
-export const DOOR_CELLS: { col: number; row: number }[] = [];
-export const FACE_DOOR: number[] = [];
-{
-    const ids = new Map<string, number>();
-    for (const w of LEVEL.walls) {
-        for (let c = 0; c < w.cells; c++) {
-            if (w.kinds[c] !== "door") {
-                FACE_DOOR.push(-1);
-                continue;
-            }
-            const ref = w.cellRefs[c];
-            const key = `${ref.col},${ref.row}`;
-            let id = ids.get(key);
-            if (id === undefined) {
-                id = DOOR_CELLS.length;
-                ids.set(key, id);
-                DOOR_CELLS.push({ col: ref.col, row: ref.row });
-            }
-            FACE_DOOR.push(id);
-        }
-    }
-}
-
-/** Усі грані дверей карти: центр і нормаль видимої сторони. */
-export function findDoors(): DoorInfo[] {
-    const doors: DoorInfo[] = [];
-    let ci = 0;
-    for (const w of WALLS) {
-        const dx = w.bx - w.ax;
-        const dz = w.bz - w.az;
-        const len = Math.hypot(dx, dz);
-        for (let c = 0; c < w.cells; c++, ci++) {
-            if (w.kind(c) === "door") {
-                const t = (c + 0.5) / w.cells;
-                doors.push({ cell: ci, id: FACE_DOOR[ci], x: w.ax + dx * t, z: w.az + dz * t, nx: dz / len, nz: -dx / len });
-            }
-        }
-    }
-    return doors;
 }

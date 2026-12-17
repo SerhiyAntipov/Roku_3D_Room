@@ -7,12 +7,13 @@
 import type { DomNode } from "@roku-sdk/interfaces";
 import type { AnchorNodeDescriptor, AnchorNodeImplementation } from "@roku-sdk/rsg-ts";
 import { defineAnchorNode, FieldType } from "@roku-sdk/rsg-ts";
-import { createEffect, createSignal, onCleanup, onMount, setProp } from "@roku-sdk/solid";
+import { createEffect, createSignal, onCleanup, onMount, Show, setProp } from "@roku-sdk/solid";
 
 import {
     APP_BUILD,
     ARTS_BASE_URL,
     ASSET_VERSION,
+    MAP_NAME,
     CORRIDOR_AUTO_CAMERA_DEFAULT,
     CORRIDOR_CAM_X_AMP,
     CORRIDOR_CAM_YAW_AMP_DEG,
@@ -41,7 +42,9 @@ import type { HoldAction, PressAction } from "../config/controls";
 import { moveWithCollision } from "../map/collision";
 import { buildFaceIndex, castVisibleFaces } from "../map/visibility";
 import type { FaceList } from "../map/visibility";
-import { DOOR_CELLS, FACE_DOOR, findDoors, LEVEL, MAP, START, texName, WALLS } from "../room/corridor";
+import { loadMap } from "../map/load";
+import type { CompiledMap } from "../map/types";
+import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
 
 const CorridorDescriptor: AnchorNodeDescriptor = {
     componentName: "CorridorTest",
@@ -64,40 +67,8 @@ interface Cell {
     name: string; // набір текстур
     isDoor: boolean;
 }
-const CELLS: Cell[] = [];
-WALLS.forEach(w => {
-    for (let c = 0; c < w.cells; c++) {
-        CELLS.push({ name: texName(w.kind(c)), isDoor: w.kind(c) === "door" });
-    }
-});
-const NCELLS = CELLS.length;
-const DOORS = findDoors();
-const FACES = buildFaceIndex(LEVEL);
-const FACE_WALL: number[] = []; // грань -> індекс стіни
-const FACE_POS: number[] = []; // грань -> номер комірки в стіні
-WALLS.forEach((w, wi) => {
-    for (let c = 0; c < w.cells; c++) {
-        FACE_WALL.push(wi);
-        FACE_POS.push(c);
-    }
-});
 const VIS_RAYS = 120; // променів видимості по ширині екрана
 const VIS_MAX_DIST = 60; // найдальша видима відстань, комірки
-// Пул вузлів: для кожної текстури й рівня фіксована кількість слотів, у слоті n смуг із незмінним uri.
-// У кадрі видимі грані займають слоти по порядку; вузлів стільки, скільки задає POOL_CAP_FACES, а не скільки граней у карті.
-const NAMES: string[] = [];
-const CELL_NAME: number[] = CELLS.map(c => {
-    let i = NAMES.indexOf(c.name);
-    if (i < 0) {
-        i = NAMES.length;
-        NAMES.push(c.name);
-    }
-    return i;
-});
-const FACES_WITH_NAME: number[] = NAMES.map((_, i) => CELL_NAME.filter(x => x === i).length);
-const capOf = (ni: number, L: number): number => Math.min(POOL_CAP_FACES[L], FACES_WITH_NAME[ni]);
-const NODES = NAMES.reduce((a, _, ni) => a + LEVELS.reduce((b, l, L) => b + l.n * capOf(ni, L), 0), 0);
-
 const levelUri = (name: string, level: number, k: number): string => {
     const l = LEVELS[level];
     if (l.n === 1) {
@@ -106,7 +77,44 @@ const levelUri = (name: string, level: number, k: number): string => {
     return `${ARTS_BASE_URL}textures/strips/${name}_w${l.w}/${name}_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`;
 };
 
-const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => {
+type Inputs = Parameters<AnchorNodeImplementation<typeof CorridorDescriptor>>[0];
+
+const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
+    const D = buildMapData(props.map);
+    const { MAP, LEVEL, WALLS, START, DOOR_CELLS, FACE_DOOR } = D;
+    const inputs = props.inputs;
+    const CELLS: Cell[] = [];
+    WALLS.forEach(w => {
+        for (let c = 0; c < w.cells; c++) {
+            CELLS.push({ name: texName(w.kind(c)), isDoor: w.kind(c) === "door" });
+        }
+    });
+    const NCELLS = CELLS.length;
+    const DOORS = D.findDoors();
+    const FACES = buildFaceIndex(LEVEL);
+    const FACE_WALL: number[] = []; // грань -> індекс стіни
+    const FACE_POS: number[] = []; // грань -> номер комірки в стіні
+    WALLS.forEach((w, wi) => {
+        for (let c = 0; c < w.cells; c++) {
+            FACE_WALL.push(wi);
+            FACE_POS.push(c);
+        }
+    });
+    // Пул вузлів: для кожної текстури й рівня фіксована кількість слотів, у слоті n смуг із незмінним uri.
+    // У кадрі видимі грані займають слоти по порядку; вузлів стільки, скільки задає POOL_CAP_FACES, а не скільки граней у карті.
+    const NAMES: string[] = [];
+    const CELL_NAME: number[] = CELLS.map(c => {
+        let i = NAMES.indexOf(c.name);
+        if (i < 0) {
+            i = NAMES.length;
+            NAMES.push(c.name);
+        }
+        return i;
+    });
+    const FACES_WITH_NAME: number[] = NAMES.map((_, i) => CELL_NAME.filter(x => x === i).length);
+    const capOf = (ni: number, L: number): number => Math.min(POOL_CAP_FACES[L], FACES_WITH_NAME[ni]);
+    const NODES = NAMES.reduce((a, _, ni) => a + LEVELS.reduce((b, l, L) => b + l.n * capOf(ni, L), 0), 0);
+
     // вузли й стан «показано» за рівнями: індекс = комірка * n + k
     // індекс вузла в пулі [назва][рівень]: k * cap + слот
     const nodes: (DomNode | undefined)[][][] = NAMES.map((_, ni) => LEVELS.map((l, L) => new Array(l.n * capOf(ni, L)).fill(undefined)));
@@ -123,7 +131,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
     if (MAP.heightCells !== ROOM_HEIGHT_CELLS) {
         console.log(`[v2] УВАГА: висота кімнати в карті (${MAP.heightCells}) не збігається з ROOM_HEIGHT_CELLS (${ROOM_HEIGHT_CELLS})`);
     }
-    console.log(`[v2] build=${APP_BUILD} map=${MAP.name} res=${SCREEN_WIDTH}x${SCREEN_HEIGHT} scene=corridor cells=${NCELLS} nodes=${NODES} roomH=${ROOM_HEIGHT_CELLS} tex=${WALL_TEX_W_PX}x${WALL_TEX_H_PX} stepMax=${STEP_MAX_PX}`);
+    console.log(`[v2] build=${APP_BUILD} map=${MAP.name} source=${props.source} res=${SCREEN_WIDTH}x${SCREEN_HEIGHT} scene=corridor cells=${NCELLS} nodes=${NODES} roomH=${ROOM_HEIGHT_CELLS} tex=${WALL_TEX_W_PX}x${WALL_TEX_H_PX} stepMax=${STEP_MAX_PX}`);
 
     // --- Керування: стан клавіш, ручна поза, режим камери, двері, постріл (прив'язки в src/config/controls.ts) ---
     const hold: Record<HoldAction, boolean> = { moveForward: false, moveBack: false, turnLeft: false, turnRight: false };
@@ -494,7 +502,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
         framesThisSec++;
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
-            setHud(`${auto ? "АВТО" : "РУЧНЕ"} (Play: авто/ручне, OK: постріл, Replay: двері/призи)  FPS ${framesThisSec}  x ${camX.toFixed(1)} z ${camZ.toFixed(1)}  yaw ${(yaw / DEG).toFixed(0)}  вузлів ${visibleCount}  комірок за рівнями(${LEVEL_STRIPS.join("/")}) ${lv}`);
+            setHud(`${auto ? "АВТО" : "РУЧНЕ"} (Play: авто/ручне, OK: постріл, Replay: двері/призи)  FPS ${framesThisSec}  x ${camX.toFixed(1)} z ${camZ.toFixed(1)}  yaw ${(yaw / DEG).toFixed(0)}  вузлів ${visibleCount}  комірок за рівнями(${LEVEL_STRIPS.join("/")}) ${lv}  карта ${MAP.name}: ${props.source}`);
             console.log(`[v2] fps=${framesThisSec} setMs=${tSet} castMs=${tCast} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
             framesThisSec = 0;
             tSet = 0;
@@ -552,6 +560,37 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
                 height={60}
             />
             <label color="0xFFFFFFFF" font="font:MediumSystemFont" text={hud()} translation={[40, 30]} width={1250} height={50} />
+        </group>
+    );
+};
+
+const MAP_URL = `${ARTS_BASE_URL}maps/${MAP_NAME}.json?v=${ASSET_VERSION}`;
+
+/** Точка входу: вантажить карту з CDN, при невдачі бере вбудовану, потім показує сцену. */
+const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => {
+    const [loaded, setLoaded] = createSignal<{ map: CompiledMap; source: string } | undefined>(undefined);
+    const [status, setStatus] = createSignal(`Завантаження карти ${MAP_NAME}…`);
+    onMount(() => {
+        const t = Date.now();
+        void loadMap(MAP_URL, KNOWN_TEXTURES, url => fetch(url)).then(r => {
+            if (r.map !== undefined) {
+                console.log(`[v2] map CDN ok: ${r.map.name} за ${Date.now() - t} мс (${MAP_URL})`);
+                setLoaded({ map: r.map, source: "CDN" });
+            } else {
+                console.log(`[v2] map CDN ПОМИЛКА: ${r.error ?? "?"}; беру вбудовану ${EMBEDDED_MAP.name}`);
+                setStatus(`CDN: ${r.error ?? "?"}. Вбудована карта…`);
+                setLoaded({ map: EMBEDDED_MAP, source: `вбудована (CDN: ${r.error ?? "?"})` });
+            }
+        });
+    });
+    return (
+        <group>
+            <Show
+                when={loaded()}
+                fallback={<label color="0xFFFFFFFF" font="font:MediumSystemFont" text={status()} translation={[40, 30]} width={1250} height={50} />}
+            >
+                {l => <World inputs={inputs} map={l().map} source={l().source} />}
+            </Show>
         </group>
     );
 };
