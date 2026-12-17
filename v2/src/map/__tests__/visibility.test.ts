@@ -1,0 +1,124 @@
+/// <reference types="jest" />
+import bunker1 from "../data/bunker1.json";
+import corridor1 from "../data/corridor1.json";
+import { compileMap } from "../compile";
+import { buildFaceIndex, castVisibleFaces } from "../visibility";
+import type { CompiledMap, MapJson } from "../types";
+
+const KNOWN = ["brick", "testBL", "testTR", "door"];
+const corridor = compileMap(corridor1 as MapJson, { knownTextures: KNOWN }).map as CompiledMap;
+const bunker = compileMap(bunker1 as MapJson, { knownTextures: KNOWN }).map as CompiledMap;
+const OPTS = { rays: 160, halfTan: 640 / 700, maxDist: 80 };
+
+const count = (a: Uint8Array): number => a.reduce((s, v) => s + v, 0);
+
+describe("індекс граней", () => {
+    test("кількість граней збігається з сумою комірок стін", () => {
+        const lv = bunker.levels[0];
+        expect(buildFaceIndex(lv).count).toBe(lv.walls.reduce((a, w) => a + w.cells, 0));
+    });
+});
+
+describe("коридор: що видно", () => {
+    const lv = corridor.levels[0];
+    const idx = buildFaceIndex(lv);
+    const cast = (x: number, z: number, yaw: number, open?: (c: number, r: number) => boolean): Uint8Array =>
+        castVisibleFaces(lv, corridor.origin, idx, x, z, yaw, { ...OPTS, isDoorOpen: open });
+
+    test("із початку вперед видно торцеву стіну й бічні, не стіну за спиною", () => {
+        const v = cast(-0.5, 2, 0);
+        expect(count(v)).toBeGreaterThan(10);
+        expect(count(v)).toBeLessThan(idx.count);
+        // кожна позначена грань лежить попереду камери
+        let ci = 0;
+        for (const w of lv.walls) {
+            for (let c = 0; c < w.cells; c++, ci++) {
+                if (v[ci] === 1) {
+                    const mz = w.az + ((w.bz - w.az) * (c + 0.5)) / w.cells;
+                    expect(mz).toBeGreaterThanOrEqual(2 - 1 - 1e-6); // сусідня грань на комірку позаду допускається
+                }
+            }
+        }
+    });
+
+    test("повнота: усі грані попереду, звернені до камери, видно (немає дірок на відстані)", () => {
+        for (const [cx, cz] of [[-0.5, 1.2], [0.4, 1.2], [-0.5, 3]]) {
+            const v = cast(cx, cz, 0);
+            let ci = 0;
+            let missing = 0;
+            for (const w of lv.walls) {
+                for (let c = 0; c < w.cells; c++, ci++) {
+                    const t = (c + 0.5) / w.cells;
+                    const mx = w.ax + (w.bx - w.ax) * t;
+                    const mz = w.az + (w.bz - w.az) * t;
+                    const facing = (cx - mx) * w.nx + (cz - mz) * w.nz > 0;
+                    if (facing && mz > cz + 0.5 && v[ci] === 0) {
+                        missing++;
+                        console.log(`пропущено з (${cx},${cz}): грань (${mx.toFixed(2)},${mz.toFixed(2)}) n=(${w.nx},${w.nz})`);
+                    }
+                }
+            }
+            expect(missing).toBe(0);
+        }
+    });
+
+    test("позначені грані звернені нормаллю до камери", () => {
+        const v = cast(-0.5, 6, 0);
+        let ci = 0;
+        for (const w of lv.walls) {
+            for (let c = 0; c < w.cells; c++, ci++) {
+                if (v[ci] === 1) {
+                    const t = (c + 0.5) / w.cells;
+                    const mx = w.ax + (w.bx - w.ax) * t;
+                    const mz = w.az + (w.bz - w.az) * t;
+                    expect((-0.5 - mx) * w.nx + (6 - mz) * w.nz).toBeGreaterThan(0);
+                }
+            }
+        }
+    });
+
+    test("повернувшись спиною до торця, торцева стіна не видна", () => {
+        const front = cast(-0.5, 6, 0);
+        const back = cast(-0.5, 6, Math.PI);
+        let ci = 0;
+        let endFront = 0;
+        let endBack = 0;
+        for (const w of lv.walls) {
+            for (let c = 0; c < w.cells; c++, ci++) {
+                if (w.az > 11.9 && w.bz > 11.9) {
+                    endFront += front[ci];
+                    endBack += back[ci];
+                }
+            }
+        }
+        expect(endFront).toBeGreaterThan(0);
+        expect(endBack).toBe(0);
+    });
+
+    test("відкриті двері в торці змінюють набір видимих граней (видно нішу)", () => {
+        const closed = cast(-0.5, 6, 0);
+        const doorCell = lv.doors.find(d => d.z > 12)!;
+        const opened = cast(-0.5, 6, 0, (c, r) => c === doorCell.col && r === doorCell.row);
+        expect(Array.from(opened)).not.toEqual(Array.from(closed));
+    });
+});
+
+describe("bunker1: видимість обмежена тим, що видно", () => {
+    const lv = bunker.levels[0];
+    const idx = buildFaceIndex(lv);
+    test("зі старту в казармі видно малу частку граней карти", () => {
+        const v = castVisibleFaces(lv, bunker.origin, idx, lv.start!.x, lv.start!.z, (lv.start!.yawDeg * Math.PI) / 180, OPTS);
+        console.log(`bunker1 зі старту: видимих граней ${count(v)} з ${idx.count}`);
+        expect(count(v)).toBeGreaterThan(0);
+        expect(count(v)).toBeLessThan(idx.count * 0.25);
+    });
+    test("кількість граней не залежить від поворотів: у будь-якому напрямку не більше за ліміт кадру", () => {
+        let max = 0;
+        for (let a = 0; a < 360; a += 15) {
+            const v = castVisibleFaces(lv, bunker.origin, idx, lv.start!.x, lv.start!.z, (a * Math.PI) / 180, OPTS);
+            max = Math.max(max, count(v));
+        }
+        console.log(`bunker1 зі старту, максимум за 24 напрямки: ${max} граней`);
+        expect(max).toBeLessThan(idx.count * 0.25);
+    });
+});

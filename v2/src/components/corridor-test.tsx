@@ -38,6 +38,7 @@ import {
 import { ACTION_MESSAGE_MS, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
 import type { HoldAction, PressAction } from "../config/controls";
 import { moveWithCollision } from "../map/collision";
+import { buildFaceIndex, castVisibleFaces } from "../map/visibility";
 import { DOOR_CELLS, FACE_DOOR, findDoors, LEVEL, MAP, START, texName, WALLS } from "../room/corridor";
 
 const CorridorDescriptor: AnchorNodeDescriptor = {
@@ -69,6 +70,9 @@ WALLS.forEach(w => {
 });
 const NCELLS = CELLS.length;
 const DOORS = findDoors();
+const FACES = buildFaceIndex(LEVEL);
+const VIS_RAYS = 160; // променів видимості по ширині екрана
+const VIS_MAX_DIST = 60; // найдальша видима відстань, комірки
 const NODES = NCELLS * LEVELS.reduce((a, l) => a + l.n, 0);
 
 const levelUri = (name: string, level: number, k: number): string => {
@@ -83,6 +87,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
     // вузли й стан «показано» за рівнями: індекс = комірка * n + k
     const nodes: (DomNode | undefined)[][] = LEVELS.map(l => new Array(NCELLS * l.n).fill(undefined));
     const shown: boolean[][] = LEVELS.map(l => new Array(NCELLS * l.n).fill(false)); // збігається з visible={false} у JSX
+    const visible = new Uint8Array(FACES.count); // грані, що видно променями (кожен кадр)
     const cur: number[] = new Array(NCELLS).fill(-1); // поточний рівень комірки, -1 = прихована
     const [hud, setHud] = createSignal("FPS -");
     if (MAP.heightCells !== ROOM_HEIGHT_CELLS) {
@@ -360,6 +365,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
         dirty = false;
         visibleCount = 0;
         cellsPerLevel.fill(0);
+        castVisibleFaces(LEVEL, MAP.origin, FACES, camX, camZ, yaw, { rays: VIS_RAYS, halfTan: SCREEN_WIDTH / 2 / FOV, maxDist: VIS_MAX_DIST, isDoorOpen: isDoorOpenAt }, visible);
         let ci = 0;
         for (let wi = 0; wi < WALLS.length; wi++) {
             const w = WALLS[wi];
@@ -376,7 +382,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
             const N = w.cells;
 
             for (let c = 0; c < N; c++, ci++) {
-                if (!facing || doorOpen(ci)) {
+                if (!facing || visible[ci] === 0 || doorOpen(ci)) {
                     hideCell(ci);
                     continue;
                 }
