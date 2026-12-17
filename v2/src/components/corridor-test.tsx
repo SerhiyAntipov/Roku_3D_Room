@@ -22,6 +22,7 @@ import {
     CORRIDOR_SCALE,
     FOV,
     LEVEL_STRIPS,
+    POOL_CAP_FACES,
     NEAR_PLANE,
     ROOM_HEIGHT_CELLS,
     ROOM_HEIGHT_WORLD,
@@ -39,6 +40,7 @@ import { ACTION_MESSAGE_MS, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLA
 import type { HoldAction, PressAction } from "../config/controls";
 import { moveWithCollision } from "../map/collision";
 import { buildFaceIndex, castVisibleFaces } from "../map/visibility";
+import type { FaceList } from "../map/visibility";
 import { DOOR_CELLS, FACE_DOOR, findDoors, LEVEL, MAP, START, texName, WALLS } from "../room/corridor";
 
 const CorridorDescriptor: AnchorNodeDescriptor = {
@@ -71,9 +73,30 @@ WALLS.forEach(w => {
 const NCELLS = CELLS.length;
 const DOORS = findDoors();
 const FACES = buildFaceIndex(LEVEL);
-const VIS_RAYS = 160; // променів видимості по ширині екрана
+const FACE_WALL: number[] = []; // грань -> індекс стіни
+const FACE_POS: number[] = []; // грань -> номер комірки в стіні
+WALLS.forEach((w, wi) => {
+    for (let c = 0; c < w.cells; c++) {
+        FACE_WALL.push(wi);
+        FACE_POS.push(c);
+    }
+});
+const VIS_RAYS = 120; // променів видимості по ширині екрана
 const VIS_MAX_DIST = 60; // найдальша видима відстань, комірки
-const NODES = NCELLS * LEVELS.reduce((a, l) => a + l.n, 0);
+// Пул вузлів: для кожної текстури й рівня фіксована кількість слотів, у слоті n смуг із незмінним uri.
+// У кадрі видимі грані займають слоти по порядку; вузлів стільки, скільки задає POOL_CAP_FACES, а не скільки граней у карті.
+const NAMES: string[] = [];
+const CELL_NAME: number[] = CELLS.map(c => {
+    let i = NAMES.indexOf(c.name);
+    if (i < 0) {
+        i = NAMES.length;
+        NAMES.push(c.name);
+    }
+    return i;
+});
+const FACES_WITH_NAME: number[] = NAMES.map((_, i) => CELL_NAME.filter(x => x === i).length);
+const capOf = (ni: number, L: number): number => Math.min(POOL_CAP_FACES[L], FACES_WITH_NAME[ni]);
+const NODES = NAMES.reduce((a, _, ni) => a + LEVELS.reduce((b, l, L) => b + l.n * capOf(ni, L), 0), 0);
 
 const levelUri = (name: string, level: number, k: number): string => {
     const l = LEVELS[level];
@@ -85,8 +108,15 @@ const levelUri = (name: string, level: number, k: number): string => {
 
 const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => {
     // вузли й стан «показано» за рівнями: індекс = комірка * n + k
-    const nodes: (DomNode | undefined)[][] = LEVELS.map(l => new Array(NCELLS * l.n).fill(undefined));
-    const shown: boolean[][] = LEVELS.map(l => new Array(NCELLS * l.n).fill(false)); // збігається з visible={false} у JSX
+    // індекс вузла в пулі [назва][рівень]: k * cap + слот
+    const nodes: (DomNode | undefined)[][][] = NAMES.map((_, ni) => LEVELS.map((l, L) => new Array(l.n * capOf(ni, L)).fill(undefined)));
+    const shown: boolean[][][] = NAMES.map((_, ni) => LEVELS.map((l, L) => new Array(l.n * capOf(ni, L)).fill(false))); // збігається з visible={false} у JSX
+    const usedNow: number[][] = NAMES.map(() => new Array(NL).fill(0)); // зайнято слотів у цьому кадрі
+    const usedPrev: number[][] = NAMES.map(() => new Array(NL).fill(0)); // у попередньому
+    let overflow = 0; // граней, що не вмістились у пул (рахується за кадр)
+    const faceList: FaceList = { items: new Int32Array(FACES.count), count: 0 }; // видимі в цьому кадрі
+    const prevFaces = new Int32Array(FACES.count); // видимі в попередньому (для скидання рівня деталізації)
+    let prevCount = 0;
     const visible = new Uint8Array(FACES.count); // грані, що видно променями (кожен кадр)
     const cur: number[] = new Array(NCELLS).fill(-1); // поточний рівень комірки, -1 = прихована
     const [hud, setHud] = createSignal("FPS -");
@@ -252,35 +282,46 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
     let secStart = t0;
     let framesThisSec = 0;
     let tSet = 0;
+    let tCast = 0; // з tSet: час променів видимості, мс за секунду
     let visibleCount = 0;
     const cellsPerLevel: number[] = new Array(NL).fill(0);
 
-    const ready = (): boolean => nodes.every(arr => arr.every(n => n !== undefined));
+    const ready = (): boolean => nodes.every(a => a.every(b => b.every(n => n !== undefined)));
 
-    const hideLevel = (ci: number, level: number): void => {
-        const n = LEVELS[level].n;
-        const sh = shown[level];
-        const nd = nodes[level];
-        for (let k = 0; k < n; k++) {
-            const si = ci * n + k;
-            if (sh[si]) {
-                setProp(nd[si] as DomNode, "visible", false);
-                sh[si] = false;
-            }
-        }
-    };
     const hideCell = (ci: number): void => {
-        if (cur[ci] >= 0) {
-            hideLevel(ci, cur[ci]);
-            cur[ci] = -1;
+        cur[ci] = -1; // слоти звільняє облік usedNow/usedPrev наприкінці кадру
+    };
+
+    /** Ховає вузли слотів [from, to) рівня. */
+    const hideSlots = (ni: number, level: number, from: number, to: number): void => {
+        const cap = capOf(ni, level);
+        const n = LEVELS[level].n;
+        const sh = shown[ni][level];
+        const nd = nodes[ni][level];
+        for (let s = from; s < to; s++) {
+            for (let k = 0; k < n; k++) {
+                const si = k * cap + s;
+                if (sh[si]) {
+                    setProp(nd[si] as DomNode, "visible", false);
+                    sh[si] = false;
+                }
+            }
         }
     };
 
     /** Малює комірку на рівні `level` (межі рівномірні за світовою довжиною). */
     const drawCell = (ci: number, level: number, x0: number, z0: number, x1: number, z1: number): void => {
         const n = LEVELS[level].n;
-        const nd = nodes[level];
-        const sh = shown[level];
+        const ni = CELL_NAME[ci];
+        const slot = usedNow[ni][level];
+        const cap = capOf(ni, level);
+        if (slot >= cap) {
+            overflow++;
+            return;
+        }
+        usedNow[ni][level] = slot + 1;
+        const nd = nodes[ni][level];
+        const sh = shown[ni][level];
         let prevOk = false;
         let prevLeft = 0;
         let prevZ = 0;
@@ -291,7 +332,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
             const ok = sz > NEAR_PLANE;
             const left = ok ? CX + (sx / sz) * FOV : 0;
             if (k > 0) {
-                const si = ci * n + (k - 1);
+                const si = (k - 1) * cap + slot;
                 const node = nd[si] as DomNode;
                 const wd = left - prevLeft;
                 if (ok && prevOk && wd > 0 && left > 0 && prevLeft < SCREEN_WIDTH) {
@@ -365,24 +406,36 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
         dirty = false;
         visibleCount = 0;
         cellsPerLevel.fill(0);
-        castVisibleFaces(LEVEL, MAP.origin, FACES, camX, camZ, yaw, { rays: VIS_RAYS, halfTan: SCREEN_WIDTH / 2 / FOV, maxDist: VIS_MAX_DIST, isDoorOpen: isDoorOpenAt }, visible);
-        let ci = 0;
-        for (let wi = 0; wi < WALLS.length; wi++) {
-            const w = WALLS[wi];
-            // кінці стіни в просторі камери
-            const dax = w.ax - camX;
-            const daz = w.az - camZ;
-            const dbx = w.bx - camX;
-            const dbz = w.bz - camZ;
-            const Ax = dax * cy - daz * sy;
-            const Az = dax * sy + daz * cy;
-            const Bx = dbx * cy - dbz * sy;
-            const Bz = dbx * sy + dbz * cy;
-            const facing = (Bx - Ax) * Az - (Bz - Az) * Ax > 0; // видима сторона звернена до камери
-            const N = w.cells;
-
-            for (let c = 0; c < N; c++, ci++) {
-                if (!facing || visible[ci] === 0 || doorOpen(ci)) {
+        for (const row of usedNow) {
+            row.fill(0);
+        }
+        overflow = 0;
+        const tC = Date.now();
+        castVisibleFaces(LEVEL, MAP.origin, FACES, camX, camZ, yaw, { rays: VIS_RAYS, halfTan: SCREEN_WIDTH / 2 / FOV, maxDist: VIS_MAX_DIST, isDoorOpen: isDoorOpenAt }, visible, faceList);
+        tCast += Date.now() - tC;
+        // грані, що були видимі, а тепер ні: скинути рівень (гістерезис діє лише для постійно видимих)
+        for (let i = 0; i < prevCount; i++) {
+            if (visible[prevFaces[i]] === 0) {
+                cur[prevFaces[i]] = -1;
+            }
+        }
+        for (let fi = 0; fi < faceList.count; fi++) {
+            const ci = faceList.items[fi];
+            prevFaces[fi] = ci;
+            {
+                const w = WALLS[FACE_WALL[ci]];
+                const c = FACE_POS[ci];
+                const dax = w.ax - camX;
+                const daz = w.az - camZ;
+                const dbx = w.bx - camX;
+                const dbz = w.bz - camZ;
+                const Ax = dax * cy - daz * sy;
+                const Az = dax * sy + daz * cy;
+                const Bx = dbx * cy - dbz * sy;
+                const Bz = dbx * sy + dbz * cy;
+                const facing = (Bx - Ax) * Az - (Bz - Az) * Ax > 0; // видима сторона звернена до камери
+                const N = w.cells;
+                if (!facing || doorOpen(ci)) {
                     hideCell(ci);
                     continue;
                 }
@@ -418,16 +471,23 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
                         desired = L;
                     }
                 }
-                if (cur[ci] !== desired) {
-                    if (cur[ci] >= 0) {
-                        hideLevel(ci, cur[ci]);
-                    }
-                    cur[ci] = desired;
-                }
+                cur[ci] = desired;
                 cellsPerLevel[desired]++;
                 drawCell(ci, desired, x0, z0, x1, z1);
             }
         }
+        prevCount = faceList.count;
+        }
+        if (!idle) {
+            for (let ni = 0; ni < NAMES.length; ni++) {
+                for (let L = 0; L < NL; L++) {
+                    hideSlots(ni, L, usedNow[ni][L], usedPrev[ni][L]);
+                    usedPrev[ni][L] = usedNow[ni][L];
+                }
+            }
+            if (overflow > 0) {
+                console.log(`[v2] УВАГА: ${overflow} граней не вмістились у пул вузлів`);
+            }
         }
         tSet += Date.now() - tA;
 
@@ -435,9 +495,10 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
             setHud(`${auto ? "АВТО" : "РУЧНЕ"} (Play: авто/ручне, OK: постріл, Replay: двері/призи)  FPS ${framesThisSec}  x ${camX.toFixed(1)} z ${camZ.toFixed(1)}  yaw ${(yaw / DEG).toFixed(0)}  вузлів ${visibleCount}  комірок за рівнями(${LEVEL_STRIPS.join("/")}) ${lv}`);
-            console.log(`[v2] fps=${framesThisSec} setMs=${tSet} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
+            console.log(`[v2] fps=${framesThisSec} setMs=${tSet} castMs=${tCast} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
             framesThisSec = 0;
             tSet = 0;
+            tCast = 0;
             secStart = now;
         }
         setTimeout(frame, FRAME_INTERVAL_MS);
@@ -452,21 +513,22 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
 
     return (
         <group scale={[UI_SCALE, UI_SCALE]}>
-            {CELLS.map((cell, ciq) => (
+            {NAMES.map((name, ni) => (
                 <group>
-                    {LEVELS.map((l, L) =>
-                        Array.from({ length: l.n }, (_, k) => (
+                    {LEVELS.map((l, L) => {
+                        const cap = capOf(ni, L);
+                        return Array.from({ length: l.n * cap }, (_, i) => (
                             <poster
                                 ref={(n: DomNode) => {
-                                    nodes[L][ciq * l.n + k] = n;
+                                    nodes[ni][L][i] = n;
                                 }}
                                 visible={false}
                                 width={l.w}
                                 height={WALL_TEX_H_PX}
-                                uri={levelUri(cell.name, L, k)}
+                                uri={levelUri(name, L, Math.floor(i / cap))}
                             />
-                        ))
-                    )}
+                        ));
+                    })}
                 </group>
             ))}
             <rectangle

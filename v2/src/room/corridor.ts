@@ -1,7 +1,7 @@
 // Карта коридору: стіни як відрізки у світових координатах (x вправо, z вперед).
 // Напрямок відрізка A -> B вибраний так, щоб видима сторона йшла зліва направо на екрані (інакше це задня сторона стіни).
 
-import corridor1 from "../map/data/corridor1.json";
+import activeMap from "../map/data/bunker1.json"; // активна карта (corridor1.json або bunker1.json); пізніше вантажиться з CDN
 import { compileMap } from "../map/compile";
 import type { CompiledLevel, CompiledMap, MapJson } from "../map/types";
 import { DOOR_TEX_SIZES, WALL_TEX_H_PX, WALL_TEX_W_PX } from "../constants";
@@ -22,7 +22,7 @@ export interface WallDef {
 
 // Карта береться з модуля карт (src/map): JSON → компілятор → відрізки. Зараз вбудована карта corridor1.
 // Далі карти завантажуватимуться з CDN (поки вбудована).
-const compiled = compileMap(corridor1 as MapJson, { knownTextures: KNOWN_TEXTURES });
+const compiled = compileMap(activeMap as MapJson, { knownTextures: KNOWN_TEXTURES });
 for (const issue of compiled.issues) {
     console.log(`[v2] map ${issue.severity}: ${issue.message}${issue.col !== undefined ? ` (col ${issue.col}, row ${issue.row})` : ""}`);
 }

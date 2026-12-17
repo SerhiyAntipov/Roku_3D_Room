@@ -37,6 +37,12 @@ export interface CastOptions {
     isDoorOpen?: (col: number, row: number) => boolean;
 }
 
+/** Список позначених граней (без повторів): `items[0..count)`; ємність = кількість граней. */
+export interface FaceList {
+    items: Int32Array;
+    count: number;
+}
+
 /**
  * Позначає видимі грані: повертає `out` (довжина = кількість граней), де 1 = на промені.
  * `out` можна передати для повторного використання між кадрами; він очищається.
@@ -49,10 +55,22 @@ export function castVisibleFaces(
     camZ: number,
     yaw: number,
     opts: CastOptions,
-    out?: Uint8Array
+    out?: Uint8Array,
+    list?: FaceList
 ): Uint8Array {
     const res = out ?? new Uint8Array(faces.count);
     res.fill(0);
+    if (list !== undefined) {
+        list.count = 0;
+    }
+    const mark = (i: number): void => {
+        if (res[i] === 0) {
+            res[i] = 1;
+            if (list !== undefined) {
+                list.items[list.count++] = i;
+            }
+        }
+    };
     const fx = Math.sin(yaw);
     const fz = Math.cos(yaw);
     const rx = Math.cos(yaw);
@@ -66,6 +84,17 @@ export function castVisibleFaces(
     let pRow = -1e9;
     let pNx = 9;
     let pNz = 9;
+    // позначає грань комірки (c, r) з нормаллю (fnx, fnz), якщо комірка суцільна й камера з боку нормалі
+    const tryMark = (c: number, r: number, fnx: number, fnz: number): void => {
+        const zc = level.rows - 1 - r; // нижня межа комірки по z у координатах сітки
+        const cameraSide = fnz !== 0 ? (fnz > 0 ? pz >= zc + 1 : pz <= zc) : fnx > 0 ? px >= c + 1 : px <= c;
+        if (cameraSide && isSolidCell(level, c, r, opts.isDoorOpen)) {
+            const f = faces.byKey.get(faceKey(c, r, fnx, fnz));
+            if (f !== undefined) {
+                mark(f);
+            }
+        }
+    };
     for (let i = 0; i < opts.rays; i++) {
         const s = ((i + 0.5) / opts.rays) * 2 - 1; // -1..1 по екрану
         const dx = fx + rx * s * opts.halfTan;
@@ -101,31 +130,27 @@ export function castVisibleFaces(
             if (isSolidCell(level, col, row, opts.isDoorOpen)) {
                 const idx = faces.byKey.get(faceKey(col, row, nx, nz));
                 if (idx !== undefined) {
-                    res[idx] = 1;
-                    // сусіди по лінії стіни (±1) теж позначаємо, якщо камера з видимого боку: закриває кут між стіною й торцем,
-                    // де промені не влучають у крайню грань (зайвих граней небагато)
-                    const side = nz !== 0 ? (nz > 0 ? pz >= zi + 1 : pz <= zi) : nx > 0 ? px >= col + 1 : px <= col;
-                    if (side) {
-                        const c1 = nz !== 0 ? col - 1 : col;
-                        const r1 = nz !== 0 ? row : row - 1;
-                        const c2 = nz !== 0 ? col + 1 : col;
-                        const r2 = nz !== 0 ? row : row + 1;
-                        const a1 = isSolidCell(level, c1, r1, opts.isDoorOpen) ? faces.byKey.get(faceKey(c1, r1, nx, nz)) : undefined;
-                        const a2 = isSolidCell(level, c2, r2, opts.isDoorOpen) ? faces.byKey.get(faceKey(c2, r2, nx, nz)) : undefined;
-                        if (a1 !== undefined) {
-                            res[a1] = 1;
-                        }
-                        if (a2 !== undefined) {
-                            res[a2] = 1;
-                        }
+                    mark(idx);
+                    // сусіди по лінії стіни (±1) і бічні стіни в кутах біля цієї грані теж позначаємо, якщо камера з видимого боку:
+                    // на відстані промені можуть не влучити в крайню грань (кут між стіною й торцем)
+                    if (nz !== 0) {
+                        tryMark(col - 1, row, nx, nz);
+                        tryMark(col + 1, row, nx, nz);
+                        tryMark(col - 1, row - nz, 1, 0);
+                        tryMark(col + 1, row - nz, -1, 0);
+                    } else {
+                        tryMark(col, row - 1, nx, nz);
+                        tryMark(col, row + 1, nx, nz);
+                        tryMark(col + nx, row - 1, 0, -1);
+                        tryMark(col + nx, row + 1, 0, 1);
                     }
                     // на відстані грань менша за крок між променями: якщо сусідні промені влучили в одну лінію стіни
                     // з однаковою нормаллю, усі грані між ними теж видимі
                     if (nx === pNx && nz === pNz) {
                         if (nz !== 0 && row === pRow && Math.abs(col - pCol) > 1) {
-                            fillBetween(col, pCol, c => faces.byKey.get(faceKey(c, row, nx, nz)), res);
+                            fillBetween(col, pCol, c => faces.byKey.get(faceKey(c, row, nx, nz)), mark);
                         } else if (nx !== 0 && col === pCol && Math.abs(row - pRow) > 1) {
-                            fillBetween(row, pRow, r => faces.byKey.get(faceKey(col, r, nx, nz)), res);
+                            fillBetween(row, pRow, r => faces.byKey.get(faceKey(col, r, nx, nz)), mark);
                         }
                     }
                     pCol = col;
@@ -143,7 +168,7 @@ export function castVisibleFaces(
 }
 
 /** Позначає грані між a і b (виключно), якщо вони всі існують; інакше нічого. */
-function fillBetween(a: number, b: number, get: (i: number) => number | undefined, res: Uint8Array): void {
+function fillBetween(a: number, b: number, get: (i: number) => number | undefined, mark: (face: number) => void): void {
     const lo = Math.min(a, b) + 1;
     const hi = Math.max(a, b) - 1;
     for (let i = lo; i <= hi; i++) {
@@ -152,6 +177,6 @@ function fillBetween(a: number, b: number, get: (i: number) => number | undefine
         }
     }
     for (let i = lo; i <= hi; i++) {
-        res[get(i) as number] = 1;
+        mark(get(i) as number);
     }
 }

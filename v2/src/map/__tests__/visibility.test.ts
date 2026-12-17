@@ -8,7 +8,7 @@ import type { CompiledMap, MapJson } from "../types";
 const KNOWN = ["brick", "testBL", "testTR", "door"];
 const corridor = compileMap(corridor1 as MapJson, { knownTextures: KNOWN }).map as CompiledMap;
 const bunker = compileMap(bunker1 as MapJson, { knownTextures: KNOWN }).map as CompiledMap;
-const OPTS = { rays: 160, halfTan: 640 / 700, maxDist: 80 };
+const OPTS = { rays: 120, halfTan: 640 / 700, maxDist: 80 };
 
 const count = (a: Uint8Array): number => a.reduce((s, v) => s + v, 0);
 
