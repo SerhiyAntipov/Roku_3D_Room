@@ -9,3 +9,7 @@ out/
 
 # Секрети: не комітити (токен і ідентифікатори каналів)
 doc/constants.brs
+
+# Python
+__pycache__/
+*.pyc

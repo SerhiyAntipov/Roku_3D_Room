@@ -6,6 +6,7 @@ import "./compiled-components/BaseAppScene.xml";
 import { enableExceptionTagging, main, registerAnchorNode } from "@roku-sdk/rsg-ts";
 
 import SkyTest from "./components/sky-test";
+import StripWallTest from "./components/strip-wall-test";
 import WallTest from "./components/wall-test";
 import V2 from "./components/v2";
 
@@ -15,4 +16,5 @@ main(() => {
     registerAnchorNode(V2);
     registerAnchorNode(SkyTest);
     registerAnchorNode(WallTest);
+    registerAnchorNode(StripWallTest);
 });
