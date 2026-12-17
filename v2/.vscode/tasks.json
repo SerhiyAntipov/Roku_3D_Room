@@ -1,0 +1,46 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            // Debug bundle for F5. Kept in dist/debug so `pnpm run build` (release, dist/build) does not overwrite it.
+            "label": "Roku SDK: build debug bundle",
+            "type": "shell",
+            "command": "pnpm",
+            "args": ["exec", "rk", "build", "--debug", "--out-dir", "dist/debug"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "build",
+            "problemMatcher": "$tsc"
+        },
+        {
+            // Fast iteration without the debugger: rebuild on save, sideload, stream the device console.
+            "label": "Roku: dev watch + console",
+            "type": "shell",
+            "command": "pnpm",
+            "args": ["exec", "rk", "dev", "--watch", "--console", "--out-dir", "dist/dev", "--host", "192.168.0.200", "--password", "0000"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "isBackground": true,
+            "problemMatcher": "$tsc-watch"
+        },
+        {
+            // On demand only: snapshot of graphics memory (r2d2_bitmaps + loaded_textures) from debug port 8080.
+            // Output is also saved to out/memory/<time>_<host>.txt for before/after comparison.
+            "label": "Roku: memory snapshot",
+            "type": "shell",
+            "command": "node",
+            "args": ["scripts/roku-memory-snapshot.mjs", "192.168.0.200"],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        }
+    ]
+}
