@@ -6,18 +6,22 @@
 
 import type { DomNode } from "@roku-sdk/interfaces";
 import type { AnchorNodeDescriptor, AnchorNodeImplementation } from "@roku-sdk/rsg-ts";
-import { defineAnchorNode } from "@roku-sdk/rsg-ts";
-import { createSignal, onCleanup, onMount, setProp } from "@roku-sdk/solid";
+import { defineAnchorNode, FieldType } from "@roku-sdk/rsg-ts";
+import { createEffect, createSignal, onCleanup, onMount, setProp } from "@roku-sdk/solid";
 
 import {
     APP_BUILD,
     ARTS_BASE_URL,
     ASSET_VERSION,
+    CORRIDOR_AUTO_CAMERA_DEFAULT,
     CORRIDOR_CAM_X_AMP,
     CORRIDOR_CAM_YAW_AMP_DEG,
     CORRIDOR_CAM_Z_MAX,
     CORRIDOR_CAM_Z_MIN,
     CORRIDOR_CAM_Z_PERIOD_S,
+    CORRIDOR_HALF_WIDTH,
+    CORRIDOR_LENGTH,
+    CORRIDOR_SCALE,
     FOV,
     LEVEL_STRIPS,
     NEAR_PLANE,
@@ -33,12 +37,15 @@ import {
     WALL_CELL,
     WALL_TEX_W_PX
 } from "../constants";
-import { texName, WALLS } from "../room/corridor";
+import { ACTION_MESSAGE_MS, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
+import type { HoldAction, PressAction } from "../config/controls";
+import { findDoors, texName, WALLS } from "../room/corridor";
 
 const CorridorDescriptor: AnchorNodeDescriptor = {
     componentName: "CorridorTest",
     extends: "Group" as const,
-    inputFields: {},
+    // key: "<імʼя клавіші>:<1 натиснута | 0 відпущена>:<лічильник>", його вписує BrightScript-сцена (onKeyEvent)
+    inputFields: { key: FieldType.String("") },
     outputFields: {}
 };
 
@@ -53,14 +60,16 @@ const NL = LEVELS.length;
 
 interface Cell {
     name: string; // набір текстур
+    isDoor: boolean;
 }
 const CELLS: Cell[] = [];
 WALLS.forEach(w => {
     for (let c = 0; c < w.cells; c++) {
-        CELLS.push({ name: texName(w.kind(c)) });
+        CELLS.push({ name: texName(w.kind(c)), isDoor: w.kind(c) === "door" });
     }
 });
 const NCELLS = CELLS.length;
+const DOORS = findDoors();
 const NODES = NCELLS * LEVELS.reduce((a, l) => a + l.n, 0);
 
 const levelUri = (name: string, level: number, k: number): string => {
@@ -71,7 +80,7 @@ const levelUri = (name: string, level: number, k: number): string => {
     return `${ARTS_BASE_URL}textures/strips/${name}_w${l.w}/${name}_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`;
 };
 
-const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = () => {
+const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => {
     // вузли й стан «показано» за рівнями: індекс = комірка * n + k
     const nodes: (DomNode | undefined)[][] = LEVELS.map(l => new Array(NCELLS * l.n).fill(undefined));
     const shown: boolean[][] = LEVELS.map(l => new Array(NCELLS * l.n).fill(false)); // збігається з visible={false} у JSX
@@ -79,7 +88,146 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = () => {
     const [hud, setHud] = createSignal("FPS -");
     console.log(`[v2] build=${APP_BUILD} res=${SCREEN_WIDTH}x${SCREEN_HEIGHT} scene=corridor cells=${NCELLS} nodes=${NODES} roomH=${ROOM_HEIGHT_CELLS} tex=${WALL_TEX_W_PX}x${WALL_TEX_H_PX} stepMax=${STEP_MAX_PX}`);
 
+    // --- Керування: стан клавіш, ручна поза, режим камери, двері, постріл (прив'язки в src/config/controls.ts) ---
+    const hold: Record<HoldAction, boolean> = { moveForward: false, moveBack: false, turnLeft: false, turnRight: false };
+    const isDown: Record<string, boolean> = {}; // клавіша зараз натиснута (щоб відрізняти автоповтор від нового натискання)
+    const lastPress: Record<string, number> = {}; // час останнього справжнього натискання, мс
+    const doorOpen: boolean[] = new Array(NCELLS).fill(false);
+    let dirty = true; // потрібно перемалювати, навіть якщо камера не рухалась (зміна дверей)
+    let auto = CORRIDOR_AUTO_CAMERA_DEFAULT;
+    let pX = 0; // ручна поза гравця
+    let pZ = CORRIDOR_CAM_Z_MIN;
+    let pYaw = 0;
+    let curX = pX; // остання поза камери (для переходу авто -> ручне і для дверей)
+    let curZ = pZ;
+    let curYaw = pYaw;
+    let drawnX = Number.NaN; // поза, для якої вузли востаннє оновлювались (щоб не оновлювати, коли камера стоїть)
+    let drawnZ = Number.NaN;
+    let drawnYaw = Number.NaN;
+    const radius = PLAYER.radiusCells * CORRIDOR_SCALE;
+    const minX = -CORRIDOR_HALF_WIDTH + radius;
+    const maxX = CORRIDOR_HALF_WIDTH - radius;
+    const minZ = radius;
+    const maxZ = CORRIDOR_LENGTH - radius;
+    const [actionMsg, setActionMsg] = createSignal("");
+    let msgToken = 0;
+    let flashNode: DomNode | undefined;
+
+    const say = (text: string): void => {
+        const token = ++msgToken;
+        setActionMsg(text);
+        setTimeout(() => {
+            if (token === msgToken) {
+                setActionMsg("");
+            }
+        }, ACTION_MESSAGE_MS);
+    };
+
+    const shoot = (): void => {
+        console.log("[v2] action shoot");
+        say("Постріл");
+        if (flashNode !== undefined) {
+            setProp(flashNode, "visible", true);
+            setTimeout(() => {
+                if (flashNode !== undefined) {
+                    setProp(flashNode, "visible", false);
+                }
+            }, SHOOT.flashMs);
+        }
+    };
+
+    /** Двері «перед тобою»: найближчі в межах відстані й кута від погляду, звернені видимою стороною до гравця. */
+    const openDoor = (): void => {
+        const fx = Math.sin(curYaw);
+        const fz = Math.cos(curYaw);
+        const maxCos = Math.cos((INTERACTION.doorAngleDeg * Math.PI) / 180);
+        let best = -1;
+        let bestDist = INTERACTION.doorRangeCells * CORRIDOR_SCALE;
+        for (let i = 0; i < DOORS.length; i++) {
+            const d = DOORS[i];
+            const vx = d.x - curX;
+            const vz = d.z - curZ;
+            const dist = Math.hypot(vx, vz);
+            if (dist > bestDist || dist === 0) {
+                continue;
+            }
+            const visibleSide = d.nx * -vx + d.nz * -vz > 0; // гравець з видимого боку дверей
+            if (visibleSide && (vx * fx + vz * fz) / dist >= maxCos) {
+                best = i;
+                bestDist = dist;
+            }
+        }
+        if (best < 0) {
+            console.log("[v2] action openDoor: перед тобою дверей немає");
+            say("Дверей перед тобою немає");
+            return;
+        }
+        const ci = DOORS[best].cell;
+        doorOpen[ci] = !doorOpen[ci];
+        dirty = true;
+        console.log(`[v2] action openDoor cell=${ci} open=${doorOpen[ci]} dist=${bestDist.toFixed(2)}`);
+        say(doorOpen[ci] ? "Двері відкрито" : "Двері зачинено");
+    };
+
+    const toggleCamera = (): void => {
+        auto = !auto;
+        if (!auto) {
+            pX = curX;
+            pZ = curZ;
+            pYaw = curYaw;
+        }
+        console.log(`[v2] action toggleCamera mode=${auto ? "auto" : "manual"}`);
+    };
+
+    const runPress = (action: PressAction): void => {
+        if (action === "shoot") {
+            shoot();
+        } else if (action === "openDoor") {
+            openDoor();
+        } else {
+            toggleCamera();
+        }
+    };
+
+    createEffect(() => {
+        const v = String(inputs.key ?? "");
+        if (!v) {
+            return;
+        }
+        const parts = v.split(":");
+        const name = parts[0];
+        const down = parts[1] === "1";
+        const repeat = down && isDown[name] === true; // автоповтор утримання: не нове натискання
+        isDown[name] = down;
+
+        const holdAction = HOLD_BINDINGS[name] as HoldAction | undefined;
+        if (holdAction !== undefined) {
+            hold[holdAction] = down;
+        }
+        if (!down || repeat) {
+            return;
+        }
+        const now = Date.now();
+        const pressAction = PRESS_BINDINGS[name] as PressAction | undefined;
+        if (pressAction !== undefined) {
+            runPress(pressAction);
+        }
+        for (const dt of DOUBLE_TAP_BINDINGS) {
+            if (dt.key !== name) {
+                continue;
+            }
+            const prev = lastPress[name] ?? 0;
+            if (prev > 0 && now - prev <= dt.maxIntervalMs) {
+                lastPress[name] = 0; // потрійне натискання не повторює дію
+                runPress(dt.action);
+            } else {
+                lastPress[name] = now;
+            }
+        }
+    });
+
     let running = true;
+    let lastFrame = Date.now();
     const t0 = Date.now();
     let secStart = t0;
     let framesThisSec = 0;
@@ -154,16 +302,46 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = () => {
         const now = Date.now();
         const t = (now - t0) / 1000;
 
-        // Камера: їде вперед-назад, хитається по X, поворот yaw
-        const zMid = (CORRIDOR_CAM_Z_MAX + CORRIDOR_CAM_Z_MIN) / 2;
-        const zAmp = (CORRIDOR_CAM_Z_MAX - CORRIDOR_CAM_Z_MIN) / 2;
-        const camZ = zMid + zAmp * Math.sin((2 * Math.PI * t) / CORRIDOR_CAM_Z_PERIOD_S - Math.PI / 2);
-        const camX = CORRIDOR_CAM_X_AMP * Math.sin((2 * Math.PI * t) / 7);
-        const yaw = CORRIDOR_CAM_YAW_AMP_DEG * DEG * Math.sin((2 * Math.PI * t) / 9);
+        const dt = Math.min(0.1, (now - lastFrame) / 1000);
+        lastFrame = now;
+
+        let camX: number;
+        let camZ: number;
+        let yaw: number;
+        if (auto) {
+            // Камера їде сама: вперед-назад, хитається по X, поворот yaw
+            const zMid = (CORRIDOR_CAM_Z_MAX + CORRIDOR_CAM_Z_MIN) / 2;
+            const zAmp = (CORRIDOR_CAM_Z_MAX - CORRIDOR_CAM_Z_MIN) / 2;
+            camZ = zMid + zAmp * Math.sin((2 * Math.PI * t) / CORRIDOR_CAM_Z_PERIOD_S - Math.PI / 2);
+            camX = CORRIDOR_CAM_X_AMP * Math.sin((2 * Math.PI * t) / 7);
+            yaw = CORRIDOR_CAM_YAW_AMP_DEG * DEG * Math.sin((2 * Math.PI * t) / 9);
+        } else {
+            // Ручне керування: поворот і рух уздовж погляду, колізії зі стінами (по осях окремо, тому ковзання вздовж стіни)
+            pYaw += ((hold.turnRight ? 1 : 0) - (hold.turnLeft ? 1 : 0)) * PLAYER.turnDegPerS * DEG * dt;
+            const mv = (hold.moveForward ? 1 : 0) - (hold.moveBack ? 1 : 0);
+            if (mv !== 0) {
+                const step = mv * PLAYER.moveSpeedCellsPerS * CORRIDOR_SCALE * dt;
+                pX = Math.min(maxX, Math.max(minX, pX + Math.sin(pYaw) * step));
+                pZ = Math.min(maxZ, Math.max(minZ, pZ + Math.cos(pYaw) * step));
+            }
+            camX = pX;
+            camZ = pZ;
+            yaw = pYaw;
+        }
+        curX = camX;
+        curZ = camZ;
+        curYaw = yaw;
         const cy = Math.cos(yaw);
         const sy = Math.sin(yaw);
 
+        // Камера стоїть (ручний режим, клавіші не натиснуті): геометрія не змінилась, вузли не оновлюємо
+        const idle = !auto && !dirty && camX === drawnX && camZ === drawnZ && yaw === drawnYaw;
         const tA = Date.now();
+        if (!idle) {
+        drawnX = camX;
+        drawnZ = camZ;
+        drawnYaw = yaw;
+        dirty = false;
         visibleCount = 0;
         cellsPerLevel.fill(0);
         let ci = 0;
@@ -182,7 +360,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = () => {
             const N = w.cells;
 
             for (let c = 0; c < N; c++, ci++) {
-                if (!facing) {
+                if (!facing || doorOpen[ci]) {
                     hideCell(ci);
                     continue;
                 }
@@ -228,13 +406,14 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = () => {
                 drawCell(ci, desired, x0, z0, x1, z1);
             }
         }
+        }
         tSet += Date.now() - tA;
 
         framesThisSec++;
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
-            setHud(`FPS ${framesThisSec}  z ${camZ.toFixed(1)}  yaw ${(yaw / DEG).toFixed(0)}  вузлів ${visibleCount}  комірок за рівнями(${LEVEL_STRIPS.join("/")}) ${lv}`);
-            console.log(`[v2] fps=${framesThisSec} setMs=${tSet} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)}`);
+            setHud(`${auto ? "АВТО" : "РУЧНЕ"} (Play: авто/ручне, OK: постріл, двічі вгору: двері)  FPS ${framesThisSec}  x ${camX.toFixed(1)} z ${camZ.toFixed(1)}  yaw ${(yaw / DEG).toFixed(0)}  вузлів ${visibleCount}  комірок за рівнями(${LEVEL_STRIPS.join("/")}) ${lv}`);
+            console.log(`[v2] fps=${framesThisSec} setMs=${tSet} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
             framesThisSec = 0;
             tSet = 0;
             secStart = now;
@@ -268,6 +447,26 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = () => {
                     )}
                 </group>
             ))}
+            <rectangle
+                ref={(n: DomNode) => {
+                    flashNode = n;
+                }}
+                color={SHOOT.flashColor}
+                width={SCREEN_WIDTH}
+                height={SCREEN_HEIGHT}
+                visible={false}
+            />
+            <rectangle color="0xFFFFFFCC" width={24} height={2} translation={[CX - 12, CY - 1]} />
+            <rectangle color="0xFFFFFFCC" width={2} height={24} translation={[CX - 1, CY - 12]} />
+            <label
+                color="0xFFFF55FF"
+                font="font:LargeSystemFont"
+                text={actionMsg()}
+                horizAlign="center"
+                translation={[0, SCREEN_HEIGHT - 120]}
+                width={SCREEN_WIDTH}
+                height={60}
+            />
             <label color="0xFFFFFFFF" font="font:MediumSystemFont" text={hud()} translation={[40, 30]} width={1250} height={50} />
         </group>
     );

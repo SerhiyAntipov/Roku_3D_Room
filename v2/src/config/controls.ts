@@ -1,0 +1,54 @@
+// Конфіг керування: усе, що стосується пульта й дій гравця, в одному місці.
+// Імена клавіш як у SceneGraph `onKeyEvent` (BrightScript-сцена передає їх у TS без змін):
+//   up, down, left, right, OK, back, play, replay, rev, fwd, options
+// Для перевірки без пульта через ECP: keydown/keyup з іменами Up, Down, Left, Right, Select (=OK), Play, Info (=options).
+
+/** Дії, що діють, поки клавіша утримується. */
+export type HoldAction = "moveForward" | "moveBack" | "turnLeft" | "turnRight";
+
+/** Дії одноразові (спрацьовують при натисканні). */
+export type PressAction = "shoot" | "openDoor" | "toggleCamera";
+
+/** Утримувані клавіші. */
+export const HOLD_BINDINGS: Record<string, HoldAction> = {
+    up: "moveForward",
+    down: "moveBack",
+    left: "turnLeft",
+    right: "turnRight"
+};
+
+/** Одиночні натискання. `back` сюди не додавати: вихід лишається системі. */
+export const PRESS_BINDINGS: Record<string, PressAction> = {
+    OK: "shoot",
+    play: "toggleCamera" // перемикає ручне керування й авто-демо камери (для замірів)
+};
+
+/**
+ * Подвійне натискання: дві окремі (не автоповтор утримання) клавіші підряд за maxIntervalMs.
+ * Перше натискання ще й рухає гравця як звичайно.
+ */
+export const DOUBLE_TAP_BINDINGS: { key: string; action: PressAction; maxIntervalMs: number }[] = [
+    { key: "up", action: "openDoor", maxIntervalMs: 350 }
+];
+
+/** Параметри руху гравця (комірки множаться на масштаб коридору). */
+export const PLAYER = {
+    moveSpeedCellsPerS: 2.5, // вперед / назад
+    turnDegPerS: 100, // поворот
+    radiusCells: 0.25 // відступ від стін
+};
+
+/** «Двері перед тобою»: найближчі двері в межах відстані й кута від напряму погляду, звернені до гравця. */
+export const INTERACTION = {
+    doorRangeCells: 2.0,
+    doorAngleDeg: 40
+};
+
+/** Постріл: поки лише спалах і запис у лог (цілей немає). */
+export const SHOOT = {
+    flashMs: 90,
+    flashColor: "0xFFEE9988"
+};
+
+/** Скільки показувати повідомлення про дію на екрані, мс. */
+export const ACTION_MESSAGE_MS = 1200;

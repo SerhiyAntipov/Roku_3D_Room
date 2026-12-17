@@ -67,3 +67,18 @@
 
 ## Стан CDN (2026-12-17)
 `textures/strips/` містить лише нарізки 128×256 (16 папок, 120 файлів). Цілі текстури всіх розмірів, `_alpha_backup/` і `full_size/` лишаються. `ASSET_VERSION = 7`.
+
+## Керування і перевірка клавіш без пульта
+- Керування в застосунку: ↑ ↓ ← → і OK (див. `strip-model.md`).
+- Імітація натискань з ПК через ECP: `curl -X POST http://192.168.0.200:8060/keydown/Up` потім `.../keyup/Up` (клавіші `Up`, `Down`, `Left`, `Right`, `Select` для OK). Стан камери видно в логу (порт 8085): `camZ=… yaw=… camX=… mode=manual|auto`.
+- Для заміру FPS використовується авто-режим: `CORRIDOR_AUTO_CAMERA_DEFAULT = true` у `v2/src/constants.ts` (за замовчуванням `false`, тобто ручне керування). Після замірів повернути `false` перед заливкою для гри.
+
+### Прив'язки клавіш (`v2/src/config/controls.ts`)
+| Клавіша на пульті | Імʼя в `onKeyEvent` | ECP (`keydown/…`) | Дія |
+|---|---|---|---|
+| ↑ ↓ ← → | up, down, left, right | Up, Down, Left, Right | рух / поворот (утримується) |
+| ↑↑ | up двічі за 350 мс | Up, Up швидко | відкрити / зачинити двері |
+| OK | OK | Select | постріл |
+| Play/Pause | play | Play | авто ↔ ручне камера |
+| Back | back | Back | вихід (системі) |
+Нова прив'язка: додати рядок у `HOLD_BINDINGS`, `PRESS_BINDINGS` або `DOUBLE_TAP_BINDINGS` у `controls.ts`; BrightScript-сцена передає всі клавіші без змін.

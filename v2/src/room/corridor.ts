@@ -27,7 +27,8 @@ const RIGHT_DOOR_CELL = 9;
 export const WALLS: WallDef[] = [
     { ax: -HW, az: 0, bx: -HW, bz: LEN, cells: LEN, kind: c => (c === LEFT_DOOR_CELL ? "door" : ruler(c)) }, // ліва (від камери вперед)
     { ax: HW, az: LEN, bx: HW, bz: 0, cells: LEN, kind: c => (c === RIGHT_DOOR_CELL ? "door" : ruler(c)) }, // права (від далекого кінця до близького)
-    { ax: -HW, az: LEN, bx: HW, bz: LEN, cells: 2 * HW, kind: c => (c === 0 ? "door" : "testTR") } // торцева: двері та тест
+    { ax: -HW, az: LEN, bx: HW, bz: LEN, cells: 2 * HW, kind: c => (c === 0 ? "door" : "testTR") }, // торцева: двері та тест
+    { ax: HW, az: 0, bx: -HW, bz: 0, cells: 2 * HW, kind: () => "brick" } // вхідна (позаду камери на старті): видна, коли розвернутись
 ];
 
 /** Ім'я набору текстур за висотою файлу текстури (WALL_TEX_H_PX). */
@@ -47,4 +48,30 @@ export function texName(kind: TexKind): string {
         return `wall_brick_${size}`;
     }
     return kind === "testBL" ? `wall_test_bl_${size}` : `wall_test_tr_${size}`;
+}
+
+export interface DoorInfo {
+    cell: number; // глобальний індекс комірки (порядок: стіни за порядком у WALLS, комірки за номером)
+    x: number; // центр дверей у світових координатах
+    z: number;
+    nx: number; // нормаль видимої сторони (у бік гравця)
+    nz: number;
+}
+
+/** Усі двері карти: центр і нормаль видимої сторони. */
+export function findDoors(): DoorInfo[] {
+    const doors: DoorInfo[] = [];
+    let ci = 0;
+    for (const w of WALLS) {
+        const dx = w.bx - w.ax;
+        const dz = w.bz - w.az;
+        const len = Math.hypot(dx, dz);
+        for (let c = 0; c < w.cells; c++, ci++) {
+            if (w.kind(c) === "door") {
+                const t = (c + 0.5) / w.cells;
+                doors.push({ cell: ci, x: w.ax + dx * t, z: w.az + dz * t, nx: dz / len, nz: -dx / len });
+            }
+        }
+    }
+    return doors;
 }
