@@ -208,6 +208,31 @@ describe("двері врівень зі стіною: ніша за площи�
     });
 });
 
+describe("грані за колоною не позначаються (знімок: x 23.11, z 11.69, yaw -1.9, центральна зала)", () => {
+    const lv = bunker.levels[0];
+    const idx = buildFaceIndex(lv);
+    // відкриті двері зі знімка: (23,25), (23,23), (10,28), (13,28)
+    const open = (c: number, r: number): boolean => (c === 23 && (r === 25 || r === 23)) || (r === 28 && (c === 10 || c === 13));
+    const marked = (v: Uint8Array, col: number, row: number, nz: number): boolean => {
+        let ci = 0;
+        for (const w of lv.walls) {
+            for (let c = 0; c < w.cells; c++, ci++) {
+                if (w.cellRefs[c].col === col && w.cellRefs[c].row === row && w.nz === nz && w.nx === 0 && v[ci] === 1) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    test("лівий орієнтир (19,10) повністю закритий колоною й не позначається, правий (28,10) частково видно збоку від колони", () => {
+        for (const rays of [120, 3000]) {
+            const v = castVisibleFaces(lv, bunker.origin, idx, 23.11, 11.69, (-1.9 * Math.PI) / 180, { rays, halfTan: 640 / 700, maxDist: 60, isDoorOpen: open });
+            expect(marked(v, 19, 10, -1)).toBe(false);
+            expect(marked(v, 28, 10, -1)).toBe(true); // просвіток ≈0.4 клітинки поруч із колоною
+        }
+    });
+});
+
 describe("bunker1: видимість обмежена тим, що видно", () => {
     const lv = bunker.levels[0];
     const idx = buildFaceIndex(lv);

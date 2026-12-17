@@ -69,6 +69,7 @@ interface Cell {
 }
 const VIS_RAYS = 120; // променів видимості по ширині екрана
 const VIS_MAX_DIST = 60; // найдальша видима відстань, комірки
+const VIS_REFINE_DEPTH = 0; // адаптивне ущільнення променів (0 = вимкнено): гасить дірки, але дорого на пристрої
 const levelUri = (name: string, level: number, k: number): string => {
     const l = LEVELS[level];
     if (l.n === 1) {
@@ -140,6 +141,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     const visible = new Uint8Array(FACES.count); // грані, що видно променями (кожен кадр)
     const cur: number[] = new Array(NCELLS).fill(-1); // поточний рівень комірки, -1 = прихована
     const [hud, setHud] = createSignal("FPS -");
+    const [hud2, setHud2] = createSignal(""); // другий рядок: точна поза й службові дані для відтворення помилок
+    let hud2At = 0;
     if (MAP.heightCells !== ROOM_HEIGHT_CELLS) {
         console.log(`[v2] УВАГА: висота кімнати в карті (${MAP.heightCells}) не збігається з ROOM_HEIGHT_CELLS (${ROOM_HEIGHT_CELLS})`);
     }
@@ -431,7 +434,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
         overflow = 0;
         const tC = Date.now();
-        castVisibleFaces(LEVEL, MAP.origin, FACES, camX, camZ, yaw, { rays: VIS_RAYS, halfTan: SCREEN_WIDTH / 2 / FOV, maxDist: VIS_MAX_DIST, isDoorOpen: isDoorOpenAt }, visible, faceList);
+        castVisibleFaces(LEVEL, MAP.origin, FACES, camX, camZ, yaw, { rays: VIS_RAYS, halfTan: SCREEN_WIDTH / 2 / FOV, maxDist: VIS_MAX_DIST, refineDepth: VIS_REFINE_DEPTH, isDoorOpen: isDoorOpenAt }, visible, faceList);
         tCast += Date.now() - tC;
         // грані, що були видимі, а тепер ні: скинути рівень (гістерезис діє лише для постійно видимих)
         for (let i = 0; i < prevCount; i++) {
@@ -532,6 +535,19 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
         tSet += Date.now() - tA;
 
+        // Другий рядок HUD (4 рази на секунду): точна поза (x, z, yaw у градусах, нормалізований до -180..180), видимі грані, пул, двері
+        if (now - hud2At >= 250) {
+            hud2At = now;
+            let yd = (yaw / DEG) % 360;
+            if (yd > 180) {
+                yd -= 360;
+            } else if (yd <= -180) {
+                yd += 360;
+            }
+            const opened = DOOR_CELLS.filter((_, i) => doorCellOpen[i]).map(d => `${d.col},${d.row}`).join(" ");
+            setHud2(`x ${camX.toFixed(2)}  z ${camZ.toFixed(2)}  yaw ${yd.toFixed(1)}  граней ${faceList.count}  пул-переповн. ${overflow}  променів ${VIS_RAYS}  відкриті двері (col,row): ${opened || "-"}`);
+        }
+
         framesThisSec++;
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
@@ -598,6 +614,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 height={60}
             />
             <label color="0xFFFFFFFF" font="font:MediumSystemFont" text={hud()} translation={[40, 30]} width={1250} height={50} />
+            <label color="0xFFFFEE88" font="font:SmallSystemFont" text={hud2()} translation={[40, 66]} width={1250} height={40} />
         </group>
     );
 };
