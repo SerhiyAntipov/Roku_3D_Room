@@ -2,7 +2,8 @@
     "extends": "@roku-sdk/rsg-ts/tsconfig.json",
     "compilerOptions": {
         "rootDir": "src",
-        "baseUrl": "."
+        "baseUrl": ".",
+        "resolveJsonModule": true
     },
-    "include": ["src/**/*"]
+    "include": ["src/**/*", "src/**/*.json"]
 }

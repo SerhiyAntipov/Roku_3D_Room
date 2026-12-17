@@ -80,8 +80,6 @@ export const STRIP_TILE_H_PX = WALL_TILE_H_PX; // тайл смуг на всю 
 export const CORRIDOR_REF_HEIGHT_CELLS = 2; // еталонна висота, для якої задані розміри нижче
 export const CORRIDOR_SCALE_WITH_HEIGHT = true; // false: розміри коридору не залежать від висоти кімнати
 export const CORRIDOR_SCALE = CORRIDOR_SCALE_WITH_HEIGHT ? ROOM_HEIGHT_CELLS / CORRIDOR_REF_HEIGHT_CELLS : 1;
-export const CORRIDOR_HALF_WIDTH = 1 * CORRIDOR_SCALE; // півширина коридору, комірки (ширина = 2 × при еталонній висоті)
-export const CORRIDOR_LENGTH = Math.round(12 * CORRIDOR_SCALE); // довжина коридору, комірки
 export const STEP_MAX_PX = 12; // ліміт ступеня між сусідніми смугами, px: комірка ділиться на найменшу кількість смуг (1/2/4/8/16), при якій (різниця висот країв комірки / кількість смуг) <= ліміту
 export const STEP_HYST = 0.8; // гістерезис: на грубіший рівень комірка переходить, лише коли ступінь <= STEP_MAX_PX * STEP_HYST (проти миготіння на межі)
 export const CORRIDOR_CAM_Z_MIN = 0.5 * CORRIDOR_SCALE; // камера їздить вперед-назад між цими значеннями (комірки)

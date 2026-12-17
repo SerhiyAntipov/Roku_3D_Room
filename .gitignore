@@ -13,3 +13,7 @@ doc/constants.brs
 # Python
 __pycache__/
 *.pyc
+
+# Jest
+test-results/
+coverage/

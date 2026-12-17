@@ -1,0 +1,35 @@
+{
+    "name": "corridor1",
+    "version": 1,
+    "heightCells": 2,
+    "origin": { "x": -2, "z": -1 },
+    "legend": {
+        "#": { "wall": "brick" },
+        "T": { "wall": "testBL" },
+        "t": { "wall": "testTR" },
+        "D": { "door": "door" },
+        ".": { "floor": true },
+        "S": { "start": true, "yawDeg": 0 }
+    },
+    "levels": [
+        {
+            "name": "ground",
+            "rows": [
+                "#Dt#",
+                "#..T",
+                "#..#",
+                "#..#",
+                "T..#",
+                "#..T",
+                "#..#",
+                "D..#",
+                "T..#",
+                "#..T",
+                "#..D",
+                "#..#",
+                "TS.#",
+                "####"
+            ]
+        }
+    ]
+}

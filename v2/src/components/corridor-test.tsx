@@ -19,8 +19,6 @@ import {
     CORRIDOR_CAM_Z_MAX,
     CORRIDOR_CAM_Z_MIN,
     CORRIDOR_CAM_Z_PERIOD_S,
-    CORRIDOR_HALF_WIDTH,
-    CORRIDOR_LENGTH,
     CORRIDOR_SCALE,
     FOV,
     LEVEL_STRIPS,
@@ -39,7 +37,7 @@ import {
 } from "../constants";
 import { ACTION_MESSAGE_MS, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
 import type { HoldAction, PressAction } from "../config/controls";
-import { findDoors, texName, WALLS } from "../room/corridor";
+import { BOUNDS, findDoors, MAP, START, texName, WALLS } from "../room/corridor";
 
 const CorridorDescriptor: AnchorNodeDescriptor = {
     componentName: "CorridorTest",
@@ -86,7 +84,10 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
     const shown: boolean[][] = LEVELS.map(l => new Array(NCELLS * l.n).fill(false)); // збігається з visible={false} у JSX
     const cur: number[] = new Array(NCELLS).fill(-1); // поточний рівень комірки, -1 = прихована
     const [hud, setHud] = createSignal("FPS -");
-    console.log(`[v2] build=${APP_BUILD} res=${SCREEN_WIDTH}x${SCREEN_HEIGHT} scene=corridor cells=${NCELLS} nodes=${NODES} roomH=${ROOM_HEIGHT_CELLS} tex=${WALL_TEX_W_PX}x${WALL_TEX_H_PX} stepMax=${STEP_MAX_PX}`);
+    if (MAP.heightCells !== ROOM_HEIGHT_CELLS) {
+        console.log(`[v2] УВАГА: висота кімнати в карті (${MAP.heightCells}) не збігається з ROOM_HEIGHT_CELLS (${ROOM_HEIGHT_CELLS})`);
+    }
+    console.log(`[v2] build=${APP_BUILD} map=${MAP.name} res=${SCREEN_WIDTH}x${SCREEN_HEIGHT} scene=corridor cells=${NCELLS} nodes=${NODES} roomH=${ROOM_HEIGHT_CELLS} tex=${WALL_TEX_W_PX}x${WALL_TEX_H_PX} stepMax=${STEP_MAX_PX}`);
 
     // --- Керування: стан клавіш, ручна поза, режим камери, двері, постріл (прив'язки в src/config/controls.ts) ---
     const hold: Record<HoldAction, boolean> = { moveForward: false, moveBack: false, turnLeft: false, turnRight: false };
@@ -95,9 +96,9 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
     const doorOpen: boolean[] = new Array(NCELLS).fill(false);
     let dirty = true; // потрібно перемалювати, навіть якщо камера не рухалась (зміна дверей)
     let auto = CORRIDOR_AUTO_CAMERA_DEFAULT;
-    let pX = 0; // ручна поза гравця
-    let pZ = CORRIDOR_CAM_Z_MIN;
-    let pYaw = 0;
+    let pX = START.x; // ручна поза гравця: старт із карти
+    let pZ = START.z;
+    let pYaw = START.yawDeg * DEG;
     let curX = pX; // остання поза камери (для переходу авто -> ручне і для дверей)
     let curZ = pZ;
     let curYaw = pYaw;
@@ -105,10 +106,11 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
     let drawnZ = Number.NaN;
     let drawnYaw = Number.NaN;
     const radius = PLAYER.radiusCells * CORRIDOR_SCALE;
-    const minX = -CORRIDOR_HALF_WIDTH + radius;
-    const maxX = CORRIDOR_HALF_WIDTH - radius;
-    const minZ = radius;
-    const maxZ = CORRIDOR_LENGTH - radius;
+    // межі прохідної області з карти (колізії по сітці будуть окремим кроком)
+    const minX = BOUNDS.minX + radius;
+    const maxX = BOUNDS.maxX - radius;
+    const minZ = BOUNDS.minZ + radius;
+    const maxZ = BOUNDS.maxZ - radius;
     const [actionMsg, setActionMsg] = createSignal("");
     let msgToken = 0;
     let flashNode: DomNode | undefined;

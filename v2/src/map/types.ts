@@ -1,0 +1,116 @@
+// Модуль карт: типи формату (JSON) і результату компіляції. Чистий TypeScript, без залежності від SDK.
+
+/** Запис легенди: що означає символ у сітці. Рівно одне з: wall, door, floor, start, stairs. */
+export interface LegendEntry {
+    /** Стіна з текстурою (id текстури, напр. "brick"). */
+    wall?: string;
+    /** Двері з текстурою (id), для стін це така сама суцільна комірка, але зі станом «відкрито». */
+    door?: string;
+    /** Прохідна підлога. */
+    floor?: boolean;
+    /** Прохідна підлога зі стартовою точкою гравця. */
+    start?: boolean;
+    /** Напрямок погляду на старті, градуси (0 = уздовж +z, додатний = вправо). */
+    yawDeg?: number;
+    /** Прохідна підлога, що перемикає поверх (шар) на `toLevel`. */
+    stairs?: { toLevel: number };
+}
+
+/** Один поверх (шар) карти. Рядок 0 це найдальший (найбільший z), останній рядок найближчий до початку координат. */
+export interface LevelJson {
+    name: string;
+    rows: string[];
+}
+
+export interface MapJson {
+    name: string;
+    version: number;
+    /** Висота кімнати в комірках (одна на всю карту). */
+    heightCells: number;
+    /** Світові координати лівого нижнього кута сітки (за замовчуванням 0, 0). */
+    origin?: { x: number; z: number };
+    legend: Record<string, LegendEntry>;
+    levels: LevelJson[];
+}
+
+export type IssueSeverity = "error" | "warning";
+
+export interface MapIssue {
+    severity: IssueSeverity;
+    message: string;
+    level?: number;
+    col?: number;
+    row?: number;
+}
+
+/**
+ * Відрізок стіни. Напрямок A → B вибрано так, щоб видима сторона йшла зліва направо на екрані:
+ * нормаль у бік прохідної комірки n = (dz, −dx) (d = B − A). Комірки йдуть від A до B.
+ */
+export interface WallSegment {
+    ax: number;
+    az: number;
+    bx: number;
+    bz: number;
+    /** Нормаль до прохідної сторони (одинична). */
+    nx: number;
+    nz: number;
+    /** Довжина в комірках. */
+    cells: number;
+    /** Id текстури для кожної комірки від A до B. */
+    kinds: string[];
+    /** Для кожної комірки: чи це двері. */
+    doors: boolean[];
+}
+
+export interface CompiledDoor {
+    col: number;
+    row: number;
+    /** Центр комірки дверей у світових координатах. */
+    x: number;
+    z: number;
+}
+
+export interface CompiledStairs {
+    col: number;
+    row: number;
+    x: number;
+    z: number;
+    toLevel: number;
+}
+
+export type CompiledCell = { type: "wall"; texture: string } | { type: "door"; texture: string } | { type: "floor" };
+
+export interface CompiledLevel {
+    name: string;
+    cols: number;
+    rows: number;
+    /** cells[row][col] */
+    cells: CompiledCell[][];
+    walls: WallSegment[];
+    doors: CompiledDoor[];
+    stairs: CompiledStairs[];
+    /** Старт гравця на цьому поверсі (якщо є). */
+    start?: { x: number; z: number; yawDeg: number };
+    /** Обмежувальний прямокутник усіх прохідних комірок. */
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+}
+
+export interface CompiledMap {
+    name: string;
+    version: number;
+    heightCells: number;
+    origin: { x: number; z: number };
+    levels: CompiledLevel[];
+}
+
+export interface CompileOptions {
+    /** Дозволені id текстур; якщо задано, невідомі id дають помилку. */
+    knownTextures?: string[];
+}
+
+export interface CompileResult {
+    issues: MapIssue[];
+    /** Є лише якщо помилок немає. */
+    map?: CompiledMap;
+}

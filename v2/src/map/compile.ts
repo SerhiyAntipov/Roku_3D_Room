@@ -1,0 +1,297 @@
+// Компілятор карти: сітка (JSON) → відрізки стін, двері, сходи, старт, межі. Чистий TypeScript.
+// Координати: x вправо, z вперед (світ як у рендері). Комірка (col, row) займає
+//   x ∈ [origin.x + col, origin.x + col + 1], z ∈ [origin.z + (rows − 1 − row), origin.z + (rows − row)].
+
+import type {
+    CompileOptions,
+    CompileResult,
+    CompiledCell,
+    CompiledDoor,
+    CompiledLevel,
+    CompiledMap,
+    CompiledStairs,
+    LegendEntry,
+    MapIssue,
+    MapJson,
+    WallSegment
+} from "./types";
+
+type Kind = "wall" | "door" | "floor" | "start" | "stairs";
+
+function legendKind(e: LegendEntry): Kind | undefined {
+    const kinds: Kind[] = [];
+    if (e.wall !== undefined) {
+        kinds.push("wall");
+    }
+    if (e.door !== undefined) {
+        kinds.push("door");
+    }
+    if (e.floor === true) {
+        kinds.push("floor");
+    }
+    if (e.start === true) {
+        kinds.push("start");
+    }
+    if (e.stairs !== undefined) {
+        kinds.push("stairs");
+    }
+    return kinds.length === 1 ? kinds[0] : undefined;
+}
+
+interface Face {
+    nx: number;
+    nz: number;
+    line: number; // координата лінії стіни (x для вертикальних граней, z для горизонтальних)
+    a0: number; // початок уздовж напрямку відрізка (t = d · P)
+    a1: number;
+    ax: number;
+    az: number;
+    bx: number;
+    bz: number;
+    texture: string;
+    door: boolean;
+}
+
+export function compileMap(json: MapJson, options: CompileOptions = {}): CompileResult {
+    const issues: MapIssue[] = [];
+    const err = (message: string, level?: number, col?: number, row?: number): void => {
+        issues.push({ severity: "error", message, level, col, row });
+    };
+    const warn = (message: string, level?: number, col?: number, row?: number): void => {
+        issues.push({ severity: "warning", message, level, col, row });
+    };
+
+    if (!Number.isInteger(json.heightCells) || json.heightCells < 1) {
+        err(`heightCells має бути цілим числом >= 1, зараз ${String(json.heightCells)}`);
+    }
+    if (!json.levels || json.levels.length === 0) {
+        err("У карті немає жодного поверху (levels)");
+        return { issues };
+    }
+
+    // Легенда
+    const legend: Record<string, { kind: Kind; entry: LegendEntry }> = {};
+    for (const [symbol, entry] of Object.entries(json.legend ?? {})) {
+        if (symbol.length !== 1) {
+            err(`Символ легенди має бути одним знаком: «${symbol}»`);
+            continue;
+        }
+        const kind = legendKind(entry);
+        if (kind === undefined) {
+            err(`Запис легенди «${symbol}» має містити рівно одне з: wall, door, floor, start, stairs`);
+            continue;
+        }
+        const texture = kind === "wall" ? entry.wall : kind === "door" ? entry.door : undefined;
+        if (texture !== undefined && options.knownTextures && !options.knownTextures.includes(texture)) {
+            err(`Невідома текстура «${texture}» у легенді «${symbol}»`);
+        }
+        if (kind === "stairs" && (!Number.isInteger(entry.stairs?.toLevel) || (entry.stairs?.toLevel ?? -1) < 0 || (entry.stairs?.toLevel ?? 0) >= json.levels.length)) {
+            err(`Сходи «${symbol}»: toLevel має бути індексом існуючого поверху`);
+        }
+        legend[symbol] = { kind, entry };
+    }
+
+    const origin = json.origin ?? { x: 0, z: 0 };
+    const levels: CompiledLevel[] = [];
+
+    json.levels.forEach((lv, li) => {
+        const rows = lv.rows ?? [];
+        if (rows.length === 0) {
+            err(`Поверх «${lv.name}» не має рядків`, li);
+            return;
+        }
+        const cols = rows[0].length;
+        if (cols === 0) {
+            err(`Поверх «${lv.name}»: порожній рядок`, li);
+            return;
+        }
+        let rectangular = true;
+        rows.forEach((r, ri) => {
+            if (r.length !== cols) {
+                err(`Поверх «${lv.name}», рядок ${ri}: довжина ${r.length}, очікувалось ${cols}`, li, undefined, ri);
+                rectangular = false;
+            }
+        });
+        if (!rectangular) {
+            return;
+        }
+
+        // Класифікація комірок
+        const cells: CompiledCell[][] = [];
+        const doors: CompiledDoor[] = [];
+        const stairs: CompiledStairs[] = [];
+        let start: CompiledLevel["start"];
+        let starts = 0;
+        const nRows = rows.length;
+        const cellX = (c: number): number => origin.x + c;
+        const cellZ = (r: number): number => origin.z + (nRows - 1 - r);
+        let unknown = false;
+
+        for (let r = 0; r < nRows; r++) {
+            const line: CompiledCell[] = [];
+            for (let c = 0; c < cols; c++) {
+                const sym = rows[r][c];
+                const l = legend[sym];
+                if (l === undefined) {
+                    if (!(sym in (json.legend ?? {}))) {
+                        err(`Невідомий символ «${sym}»`, li, c, r);
+                    }
+                    unknown = true;
+                    line.push({ type: "wall", texture: "?" });
+                    continue;
+                }
+                if (l.kind === "wall") {
+                    line.push({ type: "wall", texture: l.entry.wall as string });
+                } else if (l.kind === "door") {
+                    line.push({ type: "door", texture: l.entry.door as string });
+                    doors.push({ col: c, row: r, x: cellX(c) + 0.5, z: cellZ(r) + 0.5 });
+                } else {
+                    line.push({ type: "floor" });
+                    if (l.kind === "start") {
+                        starts++;
+                        start = { x: cellX(c) + 0.5, z: cellZ(r) + 0.5, yawDeg: l.entry.yawDeg ?? 0 };
+                    } else if (l.kind === "stairs") {
+                        stairs.push({ col: c, row: r, x: cellX(c) + 0.5, z: cellZ(r) + 0.5, toLevel: l.entry.stairs?.toLevel as number });
+                        if (l.entry.stairs?.toLevel === li) {
+                            err("Сходи ведуть на той самий поверх", li, c, r);
+                        }
+                    }
+                }
+            }
+            cells.push(line);
+        }
+        if (unknown) {
+            return;
+        }
+        if (starts > 1) {
+            err(`Поверх «${lv.name}»: кілька стартових точок (${starts})`, li);
+        }
+        if (li === 0 && starts === 0) {
+            err("На першому поверсі немає стартової точки (символ зі start: true)", li);
+        }
+
+        const isFloor = (c: number, r: number): boolean => c >= 0 && r >= 0 && c < cols && r < nRows && cells[r][c].type === "floor";
+        const inside = (c: number, r: number): boolean => c >= 0 && r >= 0 && c < cols && r < nRows;
+
+        // Замкненість: прохідна комірка не може межувати з краєм сітки
+        let minC = cols;
+        let maxC = -1;
+        let minR = nRows;
+        let maxR = -1;
+        for (let r = 0; r < nRows; r++) {
+            for (let c = 0; c < cols; c++) {
+                if (cells[r][c].type !== "floor") {
+                    continue;
+                }
+                minC = Math.min(minC, c);
+                maxC = Math.max(maxC, c);
+                minR = Math.min(minR, r);
+                maxR = Math.max(maxR, r);
+                for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                    if (!inside(c + dc, r + dr)) {
+                        err("Відкрита межа: прохідна комірка на краю карти (потрібна стіна навколо)", li, c, r);
+                    }
+                }
+            }
+        }
+        if (maxC < 0) {
+            err(`Поверх «${lv.name}» не має прохідних комірок`, li);
+            return;
+        }
+        for (const d of doors) {
+            const around = [isFloor(d.col + 1, d.row), isFloor(d.col - 1, d.row), isFloor(d.col, d.row + 1), isFloor(d.col, d.row - 1)];
+            if (!around.some(Boolean)) {
+                warn("Двері не межують з прохідною коміркою (їх ніхто не побачить)", li, d.col, d.row);
+            }
+        }
+
+        // Грані стін: для кожної суцільної комірки та кожного прохідного сусіда
+        const faces: Face[] = [];
+        for (let r = 0; r < nRows; r++) {
+            for (let c = 0; c < cols; c++) {
+                const cell = cells[r][c];
+                if (cell.type === "floor") {
+                    continue;
+                }
+                const x0 = cellX(c);
+                const x1 = x0 + 1;
+                const zb = cellZ(r);
+                const zt = zb + 1;
+                const tex = cell.texture;
+                const isDoor = cell.type === "door";
+                if (isFloor(c + 1, r)) {
+                    // схід: нормаль +x, d = (0, 1)
+                    faces.push({ nx: 1, nz: 0, line: x1, a0: zb, a1: zt, ax: x1, az: zb, bx: x1, bz: zt, texture: tex, door: isDoor });
+                }
+                if (isFloor(c - 1, r)) {
+                    // захід: нормаль −x, d = (0, −1)
+                    faces.push({ nx: -1, nz: 0, line: x0, a0: -zt, a1: -zb, ax: x0, az: zt, bx: x0, bz: zb, texture: tex, door: isDoor });
+                }
+                if (isFloor(c, r - 1)) {
+                    // північ (більший z): нормаль +z, d = (−1, 0)
+                    faces.push({ nx: 0, nz: 1, line: zt, a0: -x1, a1: -x0, ax: x1, az: zt, bx: x0, bz: zt, texture: tex, door: isDoor });
+                }
+                if (isFloor(c, r + 1)) {
+                    // південь (менший z): нормаль −z, d = (1, 0)
+                    faces.push({ nx: 0, nz: -1, line: zb, a0: x0, a1: x1, ax: x0, az: zb, bx: x1, bz: zb, texture: tex, door: isDoor });
+                }
+            }
+        }
+
+        // Злиття суміжних граней однієї лінії й нормалі в відрізки
+        faces.sort((p, q) => p.nz - q.nz || p.nx - q.nx || p.line - q.line || p.a0 - q.a0);
+        const walls: WallSegment[] = [];
+        let cur: WallSegment | undefined;
+        let curKey = "";
+        let curEnd = 0;
+        for (const f of faces) {
+            const key = `${f.nx},${f.nz},${f.line}`;
+            if (cur !== undefined && key === curKey && f.a0 === curEnd) {
+                cur.bx = f.bx;
+                cur.bz = f.bz;
+                cur.cells++;
+                cur.kinds.push(f.texture);
+                cur.doors.push(f.door);
+            } else {
+                cur = { ax: f.ax, az: f.az, bx: f.bx, bz: f.bz, nx: f.nx, nz: f.nz, cells: 1, kinds: [f.texture], doors: [f.door] };
+                walls.push(cur);
+                curKey = key;
+            }
+            curEnd = f.a1;
+        }
+
+        levels.push({
+            name: lv.name,
+            cols,
+            rows: nRows,
+            cells,
+            walls,
+            doors,
+            stairs,
+            start,
+            bounds: { minX: cellX(minC), maxX: cellX(maxC) + 1, minZ: cellZ(maxR), maxZ: cellZ(minR) + 1 }
+        });
+    });
+
+    if (issues.some(i => i.severity === "error")) {
+        return { issues };
+    }
+    const map: CompiledMap = { name: json.name, version: json.version, heightCells: json.heightCells, origin, levels };
+    return { issues, map };
+}
+
+/** Комірка (col, row) поверху за світовими координатами, або undefined поза картою. */
+export function cellAt(level: CompiledLevel, origin: { x: number; z: number }, x: number, z: number): { col: number; row: number } | undefined {
+    const col = Math.floor(x - origin.x);
+    const row = level.rows - 1 - Math.floor(z - origin.z);
+    if (col < 0 || row < 0 || col >= level.cols || row >= level.rows) {
+        return undefined;
+    }
+    return { col, row };
+}
+
+/** Чи прохідна точка (x, z): комірка є підлогою. */
+export function isWalkableAt(level: CompiledLevel, origin: { x: number; z: number }, x: number, z: number): boolean {
+    const c = cellAt(level, origin, x, z);
+    return c !== undefined && level.cells[c.row][c.col].type === "floor";
+}
