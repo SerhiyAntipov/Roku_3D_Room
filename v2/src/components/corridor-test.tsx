@@ -37,7 +37,8 @@ import {
 } from "../constants";
 import { ACTION_MESSAGE_MS, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
 import type { HoldAction, PressAction } from "../config/controls";
-import { BOUNDS, findDoors, MAP, START, texName, WALLS } from "../room/corridor";
+import { moveWithCollision } from "../map/collision";
+import { DOOR_CELLS, FACE_DOOR, findDoors, LEVEL, MAP, START, texName, WALLS } from "../room/corridor";
 
 const CorridorDescriptor: AnchorNodeDescriptor = {
     componentName: "CorridorTest",
@@ -93,7 +94,9 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
     const hold: Record<HoldAction, boolean> = { moveForward: false, moveBack: false, turnLeft: false, turnRight: false };
     const isDown: Record<string, boolean> = {}; // клавіша зараз натиснута (щоб відрізняти автоповтор від нового натискання)
     const lastPress: Record<string, number> = {}; // час останнього справжнього натискання, мс
-    const doorOpen: boolean[] = new Array(NCELLS).fill(false);
+    const doorCellOpen: boolean[] = new Array(DOOR_CELLS.length).fill(false); // стан за коміркою дверей
+    const doorOpen = (ci: number): boolean => FACE_DOOR[ci] >= 0 && doorCellOpen[FACE_DOOR[ci]];
+    const isDoorOpenAt = (col: number, row: number): boolean => DOOR_CELLS.some((d, i) => doorCellOpen[i] && d.col === col && d.row === row);
     let dirty = true; // потрібно перемалювати, навіть якщо камера не рухалась (зміна дверей)
     let auto = CORRIDOR_AUTO_CAMERA_DEFAULT;
     let pX = START.x; // ручна поза гравця: старт із карти
@@ -106,11 +109,6 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
     let drawnZ = Number.NaN;
     let drawnYaw = Number.NaN;
     const radius = PLAYER.radiusCells * CORRIDOR_SCALE;
-    // межі прохідної області з карти (колізії по сітці будуть окремим кроком)
-    const minX = BOUNDS.minX + radius;
-    const maxX = BOUNDS.maxX - radius;
-    const minZ = BOUNDS.minZ + radius;
-    const maxZ = BOUNDS.maxZ - radius;
     const [actionMsg, setActionMsg] = createSignal("");
     let msgToken = 0;
     let flashNode: DomNode | undefined;
@@ -139,7 +137,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
     };
 
     /** Двері «перед тобою»: найближчі в межах відстані й кута від погляду, звернені видимою стороною до гравця. */
-    const openDoor = (): void => {
+    const openDoor = (silent = false): boolean => {
         const fx = Math.sin(curYaw);
         const fz = Math.cos(curYaw);
         const maxCos = Math.cos((INTERACTION.doorAngleDeg * Math.PI) / 180);
@@ -160,15 +158,28 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
             }
         }
         if (best < 0) {
-            console.log("[v2] action openDoor: перед тобою дверей немає");
-            say("Дверей перед тобою немає");
-            return;
+            if (!silent) {
+                console.log("[v2] action openDoor: перед тобою дверей немає");
+                say("Дверей перед тобою немає");
+            }
+            return false;
         }
-        const ci = DOORS[best].cell;
-        doorOpen[ci] = !doorOpen[ci];
+        const id = DOORS[best].id;
+        doorCellOpen[id] = !doorCellOpen[id];
         dirty = true;
-        console.log(`[v2] action openDoor cell=${ci} open=${doorOpen[ci]} dist=${bestDist.toFixed(2)}`);
-        say(doorOpen[ci] ? "Двері відкрито" : "Двері зачинено");
+        console.log(`[v2] action openDoor door=${id} open=${doorCellOpen[id]} dist=${bestDist.toFixed(2)}`);
+        say(doorCellOpen[id] ? "Двері відкрито" : "Двері зачинено");
+        return true;
+    };
+
+    /** Підбір призу/бонусу поруч. Призів у картах ще немає, тому завжди false; тут буде пошук у радіусі INTERACTION.pickupRangeCells. */
+    const pickUp = (): boolean => false;
+
+    /** Replay: двері перед тобою, інакше приз поруч. */
+    const interact = (): void => {
+        if (!openDoor(true) && !pickUp()) {
+            say("Тут нічого немає");
+        }
     };
 
     const toggleCamera = (): void => {
@@ -182,7 +193,9 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
     };
 
     const runPress = (action: PressAction): void => {
-        if (action === "shoot") {
+        if (action === "interact") {
+            interact();
+        } else if (action === "shoot") {
             shoot();
         } else if (action === "openDoor") {
             openDoor();
@@ -323,8 +336,9 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
             const mv = (hold.moveForward ? 1 : 0) - (hold.moveBack ? 1 : 0);
             if (mv !== 0) {
                 const step = mv * PLAYER.moveSpeedCellsPerS * CORRIDOR_SCALE * dt;
-                pX = Math.min(maxX, Math.max(minX, pX + Math.sin(pYaw) * step));
-                pZ = Math.min(maxZ, Math.max(minZ, pZ + Math.cos(pYaw) * step));
+                const moved = moveWithCollision(LEVEL, MAP.origin, { x: pX, z: pZ }, { x: pX + Math.sin(pYaw) * step, z: pZ + Math.cos(pYaw) * step }, { radius, isDoorOpen: isDoorOpenAt });
+                pX = moved.x;
+                pZ = moved.z;
             }
             camX = pX;
             camZ = pZ;
@@ -362,7 +376,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
             const N = w.cells;
 
             for (let c = 0; c < N; c++, ci++) {
-                if (!facing || doorOpen[ci]) {
+                if (!facing || doorOpen(ci)) {
                     hideCell(ci);
                     continue;
                 }
@@ -414,7 +428,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
         framesThisSec++;
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
-            setHud(`${auto ? "АВТО" : "РУЧНЕ"} (Play: авто/ручне, OK: постріл, двічі вгору: двері)  FPS ${framesThisSec}  x ${camX.toFixed(1)} z ${camZ.toFixed(1)}  yaw ${(yaw / DEG).toFixed(0)}  вузлів ${visibleCount}  комірок за рівнями(${LEVEL_STRIPS.join("/")}) ${lv}`);
+            setHud(`${auto ? "АВТО" : "РУЧНЕ"} (Play: авто/ручне, OK: постріл, Replay: двері/призи)  FPS ${framesThisSec}  x ${camX.toFixed(1)} z ${camZ.toFixed(1)}  yaw ${(yaw / DEG).toFixed(0)}  вузлів ${visibleCount}  комірок за рівнями(${LEVEL_STRIPS.join("/")}) ${lv}`);
             console.log(`[v2] fps=${framesThisSec} setMs=${tSet} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
             framesThisSec = 0;
             tSet = 0;

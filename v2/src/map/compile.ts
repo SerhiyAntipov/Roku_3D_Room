@@ -50,6 +50,8 @@ interface Face {
     bz: number;
     texture: string;
     door: boolean;
+    col: number;
+    row: number;
 }
 
 export function compileMap(json: MapJson, options: CompileOptions = {}): CompileResult {
@@ -221,19 +223,19 @@ export function compileMap(json: MapJson, options: CompileOptions = {}): Compile
                 const isDoor = cell.type === "door";
                 if (isFloor(c + 1, r)) {
                     // схід: нормаль +x, d = (0, 1)
-                    faces.push({ nx: 1, nz: 0, line: x1, a0: zb, a1: zt, ax: x1, az: zb, bx: x1, bz: zt, texture: tex, door: isDoor });
+                    faces.push({ nx: 1, nz: 0, line: x1, a0: zb, a1: zt, ax: x1, az: zb, bx: x1, bz: zt, texture: tex, door: isDoor, col: c, row: r });
                 }
                 if (isFloor(c - 1, r)) {
                     // захід: нормаль −x, d = (0, −1)
-                    faces.push({ nx: -1, nz: 0, line: x0, a0: -zt, a1: -zb, ax: x0, az: zt, bx: x0, bz: zb, texture: tex, door: isDoor });
+                    faces.push({ nx: -1, nz: 0, line: x0, a0: -zt, a1: -zb, ax: x0, az: zt, bx: x0, bz: zb, texture: tex, door: isDoor, col: c, row: r });
                 }
                 if (isFloor(c, r - 1)) {
                     // північ (більший z): нормаль +z, d = (−1, 0)
-                    faces.push({ nx: 0, nz: 1, line: zt, a0: -x1, a1: -x0, ax: x1, az: zt, bx: x0, bz: zt, texture: tex, door: isDoor });
+                    faces.push({ nx: 0, nz: 1, line: zt, a0: -x1, a1: -x0, ax: x1, az: zt, bx: x0, bz: zt, texture: tex, door: isDoor, col: c, row: r });
                 }
                 if (isFloor(c, r + 1)) {
                     // південь (менший z): нормаль −z, d = (1, 0)
-                    faces.push({ nx: 0, nz: -1, line: zb, a0: x0, a1: x1, ax: x0, az: zb, bx: x1, bz: zb, texture: tex, door: isDoor });
+                    faces.push({ nx: 0, nz: -1, line: zb, a0: x0, a1: x1, ax: x0, az: zb, bx: x1, bz: zb, texture: tex, door: isDoor, col: c, row: r });
                 }
             }
         }
@@ -252,8 +254,9 @@ export function compileMap(json: MapJson, options: CompileOptions = {}): Compile
                 cur.cells++;
                 cur.kinds.push(f.texture);
                 cur.doors.push(f.door);
+                cur.cellRefs.push({ col: f.col, row: f.row });
             } else {
-                cur = { ax: f.ax, az: f.az, bx: f.bx, bz: f.bz, nx: f.nx, nz: f.nz, cells: 1, kinds: [f.texture], doors: [f.door] };
+                cur = { ax: f.ax, az: f.az, bx: f.bx, bz: f.bz, nx: f.nx, nz: f.nz, cells: 1, kinds: [f.texture], doors: [f.door], cellRefs: [{ col: f.col, row: f.row }] };
                 walls.push(cur);
                 curKey = key;
             }

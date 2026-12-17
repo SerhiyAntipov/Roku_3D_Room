@@ -61,6 +61,8 @@ export interface WallSegment {
     kinds: string[];
     /** Для кожної комірки: чи це двері. */
     doors: boolean[];
+    /** Для кожної комірки: суцільна комірка сітки (col, row), якій належить грань (для станів дверей і колізій). */
+    cellRefs: { col: number; row: number }[];
 }
 
 export interface CompiledDoor {

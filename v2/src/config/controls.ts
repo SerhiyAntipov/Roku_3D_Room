@@ -7,7 +7,7 @@
 export type HoldAction = "moveForward" | "moveBack" | "turnLeft" | "turnRight";
 
 /** Дії одноразові (спрацьовують при натисканні). */
-export type PressAction = "shoot" | "openDoor" | "toggleCamera";
+export type PressAction = "interact" | "shoot" | "openDoor" | "toggleCamera";
 
 /** Утримувані клавіші. */
 export const HOLD_BINDINGS: Record<string, HoldAction> = {
@@ -20,6 +20,7 @@ export const HOLD_BINDINGS: Record<string, HoldAction> = {
 /** Одиночні натискання. `back` сюди не додавати: вихід лишається системі. */
 export const PRESS_BINDINGS: Record<string, PressAction> = {
     OK: "shoot",
+    replay: "interact", // кнопка Replay (кругла стрілка): двері перед тобою -> відкрити/зачинити; приз чи бонус поруч -> забрати
     play: "toggleCamera" // перемикає ручне керування й авто-демо камери (для замірів)
 };
 
@@ -28,7 +29,7 @@ export const PRESS_BINDINGS: Record<string, PressAction> = {
  * Перше натискання ще й рухає гравця як звичайно.
  */
 export const DOUBLE_TAP_BINDINGS: { key: string; action: PressAction; maxIntervalMs: number }[] = [
-    { key: "up", action: "openDoor", maxIntervalMs: 350 }
+    // подвійне «вперед» не задіяне (двері відкриває OK)
 ];
 
 /** Параметри руху гравця (комірки множаться на масштаб коридору). */
@@ -41,7 +42,8 @@ export const PLAYER = {
 /** «Двері перед тобою»: найближчі двері в межах відстані й кута від напряму погляду, звернені до гравця. */
 export const INTERACTION = {
     doorRangeCells: 2.0,
-    doorAngleDeg: 40
+    doorAngleDeg: 40,
+    pickupRangeCells: 1.0 // радіус, у якому OK підбирає приз або бонус (призів на картах ще немає)
 };
 
 /** Постріл: поки лише спалах і запис у лог (цілей немає). */

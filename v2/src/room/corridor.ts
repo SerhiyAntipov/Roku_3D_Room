@@ -66,14 +66,39 @@ export function texName(kind: TexKind): string {
 }
 
 export interface DoorInfo {
-    cell: number; // глобальний індекс комірки (порядок: стіни за порядком у WALLS, комірки за номером)
-    x: number; // центр дверей у світових координатах
+    cell: number; // глобальний індекс грані (порядок: стіни за порядком у WALLS, комірки за номером)
+    id: number; // номер комірки дверей (усі грані однієї комірки відкриваються разом)
+    x: number; // центр грані дверей у світових координатах
     z: number;
     nx: number; // нормаль видимої сторони (у бік гравця)
     nz: number;
 }
 
-/** Усі двері карти: центр і нормаль видимої сторони. */
+/** Комірки дверей карти (col, row) і відображення грань -> номер комірки дверей (-1, якщо грань не двері). */
+export const DOOR_CELLS: { col: number; row: number }[] = [];
+export const FACE_DOOR: number[] = [];
+{
+    const ids = new Map<string, number>();
+    for (const w of LEVEL.walls) {
+        for (let c = 0; c < w.cells; c++) {
+            if (w.kinds[c] !== "door") {
+                FACE_DOOR.push(-1);
+                continue;
+            }
+            const ref = w.cellRefs[c];
+            const key = `${ref.col},${ref.row}`;
+            let id = ids.get(key);
+            if (id === undefined) {
+                id = DOOR_CELLS.length;
+                ids.set(key, id);
+                DOOR_CELLS.push({ col: ref.col, row: ref.row });
+            }
+            FACE_DOOR.push(id);
+        }
+    }
+}
+
+/** Усі грані дверей карти: центр і нормаль видимої сторони. */
 export function findDoors(): DoorInfo[] {
     const doors: DoorInfo[] = [];
     let ci = 0;
@@ -84,7 +109,7 @@ export function findDoors(): DoorInfo[] {
         for (let c = 0; c < w.cells; c++, ci++) {
             if (w.kind(c) === "door") {
                 const t = (c + 0.5) / w.cells;
-                doors.push({ cell: ci, x: w.ax + dx * t, z: w.az + dz * t, nx: dz / len, nz: -dx / len });
+                doors.push({ cell: ci, id: FACE_DOOR[ci], x: w.ax + dx * t, z: w.az + dz * t, nx: dz / len, nz: -dx / len });
             }
         }
     }
