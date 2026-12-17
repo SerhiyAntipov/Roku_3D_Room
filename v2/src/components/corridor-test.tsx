@@ -30,7 +30,7 @@ import {
     UI_SCALE,
     WALL_TEX_H_PX,
     WALL_CELL,
-    WALL_TEX_PX
+    WALL_TEX_W_PX
 } from "../constants";
 import { texName, WALLS } from "../room/corridor";
 
@@ -46,14 +46,8 @@ const CX = SCREEN_WIDTH / 2;
 const CY = SCREEN_HEIGHT / 2;
 const DEG = Math.PI / 180;
 
-// Рівні від тонкого (0) до грубого (4): n смуг на комірку, ширина смуги w px
-const LEVELS = [
-    { n: 16, w: 4 },
-    { n: 8, w: 8 },
-    { n: 4, w: 16 },
-    { n: 2, w: 32 },
-    { n: 1, w: 64 }
-];
+// Рівні від тонкого (0) до грубого (4): n смуг на комірку, ширина смуги w px у файлі = ширина текстури / n
+const LEVELS = [16, 8, 4, 2, 1].map(n => ({ n, w: WALL_TEX_W_PX / n }));
 const NL = LEVELS.length;
 
 interface Cell {
@@ -82,7 +76,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = () => {
     const shown: boolean[][] = LEVELS.map(l => new Array(NCELLS * l.n).fill(false)); // збігається з visible={false} у JSX
     const cur: number[] = new Array(NCELLS).fill(-1); // поточний рівень комірки, -1 = прихована
     const [hud, setHud] = createSignal("FPS -");
-    console.log(`[v2] build=${APP_BUILD} res=${SCREEN_WIDTH}x${SCREEN_HEIGHT} scene=corridor cells=${NCELLS} nodes=${NODES} roomH=${ROOM_HEIGHT_CELLS} texH=${WALL_TEX_H_PX} stepMax=${STEP_MAX_PX}`);
+    console.log(`[v2] build=${APP_BUILD} res=${SCREEN_WIDTH}x${SCREEN_HEIGHT} scene=corridor cells=${NCELLS} nodes=${NODES} roomH=${ROOM_HEIGHT_CELLS} tex=${WALL_TEX_W_PX}x${WALL_TEX_H_PX} stepMax=${STEP_MAX_PX}`);
 
     let running = true;
     const t0 = Date.now();
