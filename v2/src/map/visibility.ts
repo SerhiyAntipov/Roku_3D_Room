@@ -127,6 +127,13 @@ export function castVisibleFaces(
             return;
         }
         mark(idx);
+        // бічні стінки проєму позначаємо лише коли гравець по той бік площини, де ніша (нормаль влучення = всередину проєму);
+        // ззовні (врівень зі стіною) ніша за площиною, її стінки не видно
+        let niche = false;
+        if (door) {
+            const e = (level.cells[r][c] as { edge: DoorEdge }).edge;
+            niche = hnx === -EDGE_X[e] && hnz === -EDGE_Z[e];
+        }
         // сусіди по лінії стіни (±1) і бічні стіни в кутах біля цієї грані теж позначаємо, якщо камера з видимого боку:
         // на відстані промені можуть не влучити в крайню грань (кут між стіною й торцем)
         // прохідна комірка перед гранню; сусід по лінії не позначається, якщо між їхніми комірками площина зачинених дверей
@@ -141,8 +148,10 @@ export function castVisibleFaces(
                 tryMark(c + 1, r, hnx, hnz);
             }
             if (door) {
-                tryMark(c - 1, r, 1, 0); // бічні стінки проєму
-                tryMark(c + 1, r, -1, 0);
+                if (niche) {
+                    tryMark(c - 1, r, 1, 0); // бічні стінки проєму
+                    tryMark(c + 1, r, -1, 0);
+                }
             } else {
                 tryMark(c - 1, r - hnz, 1, 0);
                 tryMark(c + 1, r - hnz, -1, 0);
@@ -155,8 +164,10 @@ export function castVisibleFaces(
                 tryMark(c, r + 1, hnx, hnz);
             }
             if (door) {
-                tryMark(c, r - 1, 0, -1);
-                tryMark(c, r + 1, 0, 1);
+                if (niche) {
+                    tryMark(c, r - 1, 0, -1);
+                    tryMark(c, r + 1, 0, 1);
+                }
             } else {
                 tryMark(c + hnx, r - 1, 0, -1);
                 tryMark(c + hnx, r + 1, 0, 1);

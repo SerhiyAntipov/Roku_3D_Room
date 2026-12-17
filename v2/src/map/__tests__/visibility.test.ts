@@ -177,6 +177,37 @@ describe("грані за зачиненими дверима не познач�
     });
 });
 
+describe("двері врівень зі стіною: ніша за площиною не видна ззовні (знімок: x 23.1, z 29.1, yaw 530, двері 3)", () => {
+    const lv = bunker.levels[0];
+    const idx = buildFaceIndex(lv);
+    const door = lv.doors.find(d => Math.abs(d.x - 23.5) < 1e-9 && d.z > 24 && d.z < 27)!; // клітинка x 23..24, z 25..26, edge N (площина z = 26)
+    const jambs = (v: Uint8Array): number => {
+        let n = 0;
+        let ci = 0;
+        for (const w of lv.walls) {
+            for (let c = 0; c < w.cells; c++, ci++) {
+                const ref = w.cellRefs[c];
+                const t = (c + 0.5) / w.cells;
+                const mz = w.az + (w.bz - w.az) * t;
+                // стінки проєму: нормаль ±x на лініях x = 23 та x = 24 у проміжку z 25..26
+                if (!w.doors[c] && w.nz === 0 && mz > door.z - 0.5 && mz < door.z + 0.5 && Math.abs(ref.row - door.row) <= 0 && Math.abs(ref.col - door.col) === 1 && v[ci] === 1) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    };
+    test("ззовні (з зали) бічні стінки проєму не позначаються", () => {
+        expect(door).toBeDefined();
+        const v = castVisibleFaces(lv, bunker.origin, idx, 23.1, 29.1, (530 * Math.PI) / 180, { rays: 120, halfTan: 640 / 700, maxDist: 60 });
+        expect(jambs(v)).toBe(0);
+    });
+    test("зсередини проєму (з боку ніші) вони позначаються", () => {
+        const v = castVisibleFaces(lv, bunker.origin, idx, 23.5, 25.2, (0 * Math.PI) / 180, { rays: 120, halfTan: 640 / 700, maxDist: 60 });
+        expect(jambs(v)).toBeGreaterThan(0);
+    });
+});
+
 describe("bunker1: видимість обмежена тим, що видно", () => {
     const lv = bunker.levels[0];
     const idx = buildFaceIndex(lv);
