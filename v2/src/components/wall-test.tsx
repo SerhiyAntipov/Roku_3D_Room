@@ -1,6 +1,6 @@
 // Крок 1: фронтальна стіна WALL_CELLS × WALL_ROWS комірок (комірка 1×1, висота 1, тайл 64×64).
 // Камера їздить вперед-назад по Z і хитається вздовж X. Комірки поза екраном ховаються і не оновлюються.
-// Текстури чергуються шахівницею (тест-стіна / цегла), щоб було видно шви між комірками.
+// Тест-текстура лише у лівій нижній і правій верхній комірках, решта цегла (щоб оцінити шви).
 // Екранний розмір комірки = FOV / z; постер 64×64 масштабується через scale.
 
 import type { DomNode } from "@roku-sdk/interfaces";
@@ -39,6 +39,10 @@ const CX = SCREEN_WIDTH / 2;
 const CY = SCREEN_HEIGHT / 2;
 const TEX = [`${ARTS_BASE_URL}textures/wall_test_64.webp`, `${ARTS_BASE_URL}textures/wall_brick_64.webp`];
 
+// Тест-текстура лише у двох кутах: лівий нижній (ряд 0, комірка 0) і правий верхній (останній ряд, остання комірка); решта цегла
+const isTestCell = (i: number, row: number): boolean =>
+    (row === 0 && i === 0) || (row === WALL_ROWS - 1 && i === WALL_CELLS - 1);
+
 // Комірки стіни: центр (x, y) у світових одиницях; ряд 0 на рівні очей (y = 0), далі вгору; стіна симетрична за x
 interface Cell {
     x: number;
@@ -48,7 +52,7 @@ interface Cell {
 const CELLS: Cell[] = [];
 for (let row = 0; row < WALL_ROWS; row++) {
     for (let i = 0; i < WALL_CELLS; i++) {
-        CELLS.push({ x: (i - (WALL_CELLS - 1) / 2) * WALL_CELL, y: row * WALL_HEIGHT, uri: TEX[(i + row) % 2] });
+        CELLS.push({ x: (i - (WALL_CELLS - 1) / 2) * WALL_CELL, y: row * WALL_HEIGHT, uri: isTestCell(i, row) ? TEX[0] : TEX[1] });
     }
 }
 const TOTAL = CELLS.length;
