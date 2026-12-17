@@ -30,6 +30,7 @@ W, H = num("WALL_TEX_W_PX"), num("WALL_TEX_H_PX")
 strips = [int(x) for x in re.search(r"LEVEL_STRIPS[^=]*=\s*\[([^\]]*)\]", src).group(1).split(",")]
 door_sizes = re.findall(r'"(\d+x\d+)"', re.search(r"DOOR_TEX_SIZES[^=]*=\s*\[([^\]]*)\]", src).group(1))
 size = f"{W}x{H}"
+frame = "_frame" if re.search(r"TEX_FRAME_TEST\s*=\s*true", src) else ""  # тестові копії з червоною рамкою
 
 m = json.loads(Path(a.map).read_text(encoding="utf8"))
 used = set()
@@ -42,10 +43,10 @@ for ent in m["legend"].values():
 
 def tex_name(kind: str) -> str:
     if kind == "door":
-        return f"door_{size}" if size in door_sizes else f"wall_brick_{size}"
+        return f"door{frame}_{size}" if size in door_sizes else f"wall_brick{frame}_{size}"
     if kind == "brick":
-        return f"wall_brick_{size}"
-    return f"wall_test_bl_{size}" if kind == "testBL" else f"wall_test_tr_{size}"
+        return f"wall_brick{frame}_{size}"
+    return f"wall_test_bl{frame}_{size}" if kind == "testBL" else f"wall_test_tr{frame}_{size}"
 
 
 KNOWN = {"brick", "testBL", "testTR", "door"}  # як KNOWN_TEXTURES у v2/src/room/corridor.ts

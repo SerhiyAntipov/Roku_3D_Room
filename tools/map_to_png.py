@@ -3,7 +3,7 @@
 Запуск:
     python -I -X utf8 tools/map_to_png.py <карта.json> <вихід.png> [--cell 24]
 Кожен поверх окремою картинкою: <вихід>_<імя поверху>.png.
-Умовні: сіра стіна (#), помаранчеві двері з номером, світла підлога, зелений старт зі стрілкою напрямку, сині сходи.
+Умовні: сіра стіна (#), світло-синій проєм дверей з номером і червона лінія площини на межі edge, світла підлога, зелений старт зі стрілкою напрямку, сині сходи.
 """
 import argparse
 import json
@@ -57,9 +57,17 @@ for lv in m["levels"]:
                 tint = COL["wall_alt"] if ent["wall"] in ("testBL", "testTR") else COL["wall"]
                 d.rectangle(box, fill=tint)
             elif "door" in ent:
+                # клітинка дверей прохідна (проєм); площина дверей червона лінія на межі edge (N/S/E/W)
                 door_n += 1
-                d.rectangle(box, fill=COL["door"])
-                d.text((x0 + 2, y0 + cs // 4), str(door_n), fill=(0, 0, 0), font=font)
+                d.rectangle(box, fill=(170, 200, 235), outline=COL["grid"])
+                e = ent.get("edge", "N")
+                if e in ("N", "S"):
+                    yy = y0 if e == "N" else y0 + cs
+                    d.line((x0 + 1, yy, x0 + cs - 1, yy), fill=(230, 30, 30), width=5)
+                else:
+                    xx = x0 + cs if e == "E" else x0
+                    d.line((xx, y0 + 1, xx, y0 + cs - 1), fill=(230, 30, 30), width=5)
+                d.text((x0 + cs // 4, y0 + cs // 4), str(door_n), fill=(20, 40, 90), font=font)
             elif "stairs" in ent:
                 d.rectangle(box, fill=COL["stairs"], outline=COL["grid"])
                 d.text((x0 + cs // 4, y0 + cs // 5), ch, fill=(255, 255, 255), font=font)

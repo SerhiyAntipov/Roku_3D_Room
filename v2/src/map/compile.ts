@@ -10,6 +10,7 @@ import type {
     CompiledLevel,
     CompiledMap,
     CompiledStairs,
+    DoorEdge,
     LegendEntry,
     MapIssue,
     MapJson,
@@ -87,6 +88,12 @@ export function compileMap(json: MapJson, options: CompileOptions = {}): Compile
         if (texture !== undefined && options.knownTextures && !options.knownTextures.includes(texture)) {
             err(`Невідома текстура «${texture}» у легенді «${symbol}»`);
         }
+        if (kind === "door" && !["N", "S", "E", "W"].includes(entry.edge as string)) {
+            err(`Двері «${symbol}»: потрібне поле edge (N, S, E або W): межа комірки, на якій стоїть площина дверей`);
+        }
+        if (kind !== "door" && entry.edge !== undefined) {
+            err(`Запис легенди «${symbol}»: edge дозволено лише для дверей`);
+        }
         if (kind === "stairs" && (!Number.isInteger(entry.stairs?.toLevel) || (entry.stairs?.toLevel ?? -1) < 0 || (entry.stairs?.toLevel ?? 0) >= json.levels.length)) {
             err(`Сходи «${symbol}»: toLevel має бути індексом існуючого поверху`);
         }
@@ -145,8 +152,9 @@ export function compileMap(json: MapJson, options: CompileOptions = {}): Compile
                 if (l.kind === "wall") {
                     line.push({ type: "wall", texture: l.entry.wall as string });
                 } else if (l.kind === "door") {
-                    line.push({ type: "door", texture: l.entry.door as string });
-                    doors.push({ col: c, row: r, x: cellX(c) + 0.5, z: cellZ(r) + 0.5 });
+                    const edge = l.entry.edge as DoorEdge;
+                    line.push({ type: "door", texture: l.entry.door as string, edge });
+                    doors.push({ col: c, row: r, edge, x: cellX(c) + 0.5, z: cellZ(r) + 0.5 });
                 } else {
                     line.push({ type: "floor" });
                     if (l.kind === "start") {
@@ -172,7 +180,8 @@ export function compileMap(json: MapJson, options: CompileOptions = {}): Compile
             err("На першому поверсі немає стартової точки (символ зі start: true)", li);
         }
 
-        const isFloor = (c: number, r: number): boolean => c >= 0 && r >= 0 && c < cols && r < nRows && cells[r][c].type === "floor";
+        // прохідні: підлога й комірки дверей (проєм); двері тонка площина на межі, комірка сама вільна
+        const isFloor = (c: number, r: number): boolean => c >= 0 && r >= 0 && c < cols && r < nRows && cells[r][c].type !== "wall";
         const inside = (c: number, r: number): boolean => c >= 0 && r >= 0 && c < cols && r < nRows;
 
         // Замкненість: прохідна комірка не може межувати з краєм сітки
@@ -182,7 +191,7 @@ export function compileMap(json: MapJson, options: CompileOptions = {}): Compile
         let maxR = -1;
         for (let r = 0; r < nRows; r++) {
             for (let c = 0; c < cols; c++) {
-                if (cells[r][c].type !== "floor") {
+                if (cells[r][c].type === "wall") {
                     continue;
                 }
                 minC = Math.min(minC, c);
@@ -200,15 +209,40 @@ export function compileMap(json: MapJson, options: CompileOptions = {}): Compile
             err(`Поверх «${lv.name}» не має прохідних комірок`, li);
             return;
         }
+        const EDGE_VEC: Record<DoorEdge, [number, number]> = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] }; // зсув (col, row) за межу
         for (const d of doors) {
-            const around = [isFloor(d.col + 1, d.row), isFloor(d.col - 1, d.row), isFloor(d.col, d.row + 1), isFloor(d.col, d.row - 1)];
-            if (!around.some(Boolean)) {
-                warn("Двері не межують з прохідною коміркою (їх ніхто не побачить)", li, d.col, d.row);
+            const vec = EDGE_VEC[d.edge] as [number, number] | undefined;
+            if (vec === undefined) {
+                continue; // некоректний edge вже позначено помилкою в легенді
+            }
+            const [ec, er] = vec;
+            if (!isFloor(d.col + ec, d.row + er)) {
+                err(`Двері: за межею ${d.edge} має бути прохідна комірка (звідки підходять до дверей)`, li, d.col, d.row);
+            }
+            // з боків площина має впиратись у стіни, інакше проєм не закритий
+            const sides: [number, number][] = ec === 0 ? [[1, 0], [-1, 0]] : [[0, 1], [0, -1]];
+            for (const [sc, sr] of sides) {
+                if (isFloor(d.col + sc, d.row + sr)) {
+                    warn("Двері не закривають проєм: збоку комірки дверей прохідна комірка", li, d.col, d.row);
+                }
             }
         }
 
-        // Грані стін: для кожної суцільної комірки та кожного прохідного сусіда
+        // Грані: для стіни по грані до кожного прохідного сусіда (підлога або комірка дверей);
+        // для дверей дві грані (з обох боків) площини на межі комірки
         const faces: Face[] = [];
+        const mk = (nx: number, nz: number, line: number, x0: number, x1: number, zb: number, zt: number, texture: string, door: boolean, col: number, row: number): Face => {
+            if (nx === 1) {
+                return { nx, nz, line, a0: zb, a1: zt, ax: line, az: zb, bx: line, bz: zt, texture, door, col, row }; // d = (0, 1)
+            }
+            if (nx === -1) {
+                return { nx, nz, line, a0: -zt, a1: -zb, ax: line, az: zt, bx: line, bz: zb, texture, door, col, row }; // d = (0, −1)
+            }
+            if (nz === 1) {
+                return { nx, nz, line, a0: -x1, a1: -x0, ax: x1, az: line, bx: x0, bz: line, texture, door, col, row }; // d = (−1, 0)
+            }
+            return { nx, nz, line, a0: x0, a1: x1, ax: x0, az: line, bx: x1, bz: line, texture, door, col, row }; // d = (1, 0)
+        };
         for (let r = 0; r < nRows; r++) {
             for (let c = 0; c < cols; c++) {
                 const cell = cells[r][c];
@@ -220,22 +254,28 @@ export function compileMap(json: MapJson, options: CompileOptions = {}): Compile
                 const zb = cellZ(r);
                 const zt = zb + 1;
                 const tex = cell.texture;
-                const isDoor = cell.type === "door";
+                if (cell.type === "door") {
+                    const e = cell.edge;
+                    if (e === "E" || e === "W") {
+                        const line = e === "E" ? x1 : x0;
+                        faces.push(mk(1, 0, line, x0, x1, zb, zt, tex, true, c, r), mk(-1, 0, line, x0, x1, zb, zt, tex, true, c, r));
+                    } else {
+                        const line = e === "N" ? zt : zb;
+                        faces.push(mk(0, 1, line, x0, x1, zb, zt, tex, true, c, r), mk(0, -1, line, x0, x1, zb, zt, tex, true, c, r));
+                    }
+                    continue;
+                }
                 if (isFloor(c + 1, r)) {
-                    // схід: нормаль +x, d = (0, 1)
-                    faces.push({ nx: 1, nz: 0, line: x1, a0: zb, a1: zt, ax: x1, az: zb, bx: x1, bz: zt, texture: tex, door: isDoor, col: c, row: r });
+                    faces.push(mk(1, 0, x1, x0, x1, zb, zt, tex, false, c, r)); // схід
                 }
                 if (isFloor(c - 1, r)) {
-                    // захід: нормаль −x, d = (0, −1)
-                    faces.push({ nx: -1, nz: 0, line: x0, a0: -zt, a1: -zb, ax: x0, az: zt, bx: x0, bz: zb, texture: tex, door: isDoor, col: c, row: r });
+                    faces.push(mk(-1, 0, x0, x0, x1, zb, zt, tex, false, c, r)); // захід
                 }
                 if (isFloor(c, r - 1)) {
-                    // північ (більший z): нормаль +z, d = (−1, 0)
-                    faces.push({ nx: 0, nz: 1, line: zt, a0: -x1, a1: -x0, ax: x1, az: zt, bx: x0, bz: zt, texture: tex, door: isDoor, col: c, row: r });
+                    faces.push(mk(0, 1, zt, x0, x1, zb, zt, tex, false, c, r)); // північ (більший z)
                 }
                 if (isFloor(c, r + 1)) {
-                    // південь (менший z): нормаль −z, d = (1, 0)
-                    faces.push({ nx: 0, nz: -1, line: zb, a0: x0, a1: x1, ax: x0, az: zb, bx: x1, bz: zb, texture: tex, door: isDoor, col: c, row: r });
+                    faces.push(mk(0, -1, zb, x0, x1, zb, zt, tex, false, c, r)); // південь
                 }
             }
         }
@@ -293,8 +333,8 @@ export function cellAt(level: CompiledLevel, origin: { x: number; z: number }, x
     return { col, row };
 }
 
-/** Чи прохідна точка (x, z): комірка є підлогою. */
+/** Чи прохідна точка (x, z): комірка є підлогою або проємом дверей (сама площина дверей тонка і тут не враховується). */
 export function isWalkableAt(level: CompiledLevel, origin: { x: number; z: number }, x: number, z: number): boolean {
     const c = cellAt(level, origin, x, z);
-    return c !== undefined && level.cells[c.row][c.col].type === "floor";
+    return c !== undefined && level.cells[c.row][c.col].type !== "wall";
 }

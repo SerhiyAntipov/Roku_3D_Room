@@ -11,7 +11,8 @@ const base = (rows: string[], extra: Partial<MapJson> = {}): MapJson => ({
     heightCells: 2,
     legend: {
         "#": { wall: "brick" },
-        D: { door: "door" },
+        D: { door: "door", edge: "E" },
+        d: { door: "door", edge: "W" },
         ".": { floor: true },
         S: { start: true, yawDeg: 90 }
     },
@@ -32,33 +33,43 @@ describe("compileMap: коридор (перша карта)", () => {
 
     test("висота кімнати й межі збігаються зі старим жорстко заданим коридором", () => {
         expect(map.heightCells).toBe(2);
-        expect(lv.bounds).toEqual({ minX: -1, maxX: 1, minZ: 0, maxZ: 12 });
+        expect(lv.bounds).toEqual({ minX: -2, maxX: 2, minZ: 0, maxZ: 13 }); // з клітинками дверей (проєми)
     });
 
     test("старт у центрі першої комірки, погляд уздовж +z", () => {
         expect(lv.start).toEqual({ x: -0.5, z: 0.5, yawDeg: 0 });
     });
 
-    test("чотири відрізки: ліва 12, права 12, торцева 2, вхідна 2 комірки", () => {
-        expect(lv.walls).toHaveLength(4);
-        const byNormal = (nx: number, nz: number) => lv.walls.find(w => w.nx === nx && w.nz === nz)!;
-        const left = byNormal(1, 0); // стіна x = -1, видима з прохідної сторони (+x)
-        const right = byNormal(-1, 0); // стіна x = 1
-        const end = byNormal(0, -1); // стіна z = 12
-        const entry = byNormal(0, 1); // стіна z = 0
-        expect([left.cells, right.cells, end.cells, entry.cells]).toEqual([12, 12, 2, 2]);
-        expect([left.ax, left.az, left.bx, left.bz]).toEqual([-1, 0, -1, 12]);
+    // основні стіни коридору: ліва (x = -1, нормаль +x), права (x = 1), торцева (z = 12), вхідна (z = 0)
+    const main = (): { left: CompiledLevel["walls"][number]; right: CompiledLevel["walls"][number]; end: CompiledLevel["walls"][number]; entry: CompiledLevel["walls"][number] } => ({
+        left: lv.walls.find(w => w.nx === 1 && w.ax === -1 && w.az === 0)!,
+        right: lv.walls.find(w => w.nx === -1 && w.ax === 1 && w.az === 12)!,
+        end: lv.walls.find(w => w.nz === -1 && w.az === 12 && w.ax === -1)!,
+        entry: lv.walls.find(w => w.nz === 1 && w.az === 0)!
+    });
+
+    test("основні відрізки: ліва 13 (з бічною гранню проєму), права 12, торцева 2, вхідна 2 комірки", () => {
+        const { left, right, end, entry } = main();
+        expect([left.cells, right.cells, end.cells, entry.cells]).toEqual([13, 12, 2, 2]);
+        expect([left.ax, left.az, left.bx, left.bz]).toEqual([-1, 0, -1, 13]);
         expect([right.ax, right.az, right.bx, right.bz]).toEqual([1, 12, 1, 0]);
         expect([end.ax, end.az, end.bx, end.bz]).toEqual([-1, 12, 1, 12]);
         expect([entry.ax, entry.az, entry.bx, entry.bz]).toEqual([1, 0, -1, 0]);
     });
 
-    test("текстури комірок збігаються зі старою лінійкою, дверима й торцевою стіною", () => {
-        const left = lv.walls.find(w => w.nx === 1)!;
-        const right = lv.walls.find(w => w.nx === -1)!;
-        const end = lv.walls.find(w => w.nz === -1)!;
-        const entry = lv.walls.find(w => w.nz === 1)!;
-        // ліва: лінійка (testBL) кожна 4-та комірка, двері в комірці 5
+    test("кожні двері додають бічні стінки проєму, задню стінку й внутрішню грань площини", () => {
+        // ліві двері (x ∈ [-2,-1], z ∈ [5,6], площина на східній межі x = -1): задня стінка x = -2 дивиться на схід
+        expect(lv.walls.some(w => w.nx === 1 && w.ax === -2 && w.az === 5 && w.bz === 6 && w.kinds[0] === "brick")).toBe(true);
+        // внутрішня грань площини (нормаль −x на лінії x = -1), з текстурою дверей
+        expect(lv.walls.some(w => w.nx === -1 && w.ax === -1 && w.az === 6 && w.doors[0])).toBe(true);
+        // бічні стінки проєму: нормалі ±z на лініях z = 6 і z = 5
+        expect(lv.walls.some(w => w.nz === -1 && w.az === 6 && w.ax === -2)).toBe(true);
+        expect(lv.walls.some(w => w.nz === 1 && w.az === 5 && w.ax === -1)).toBe(true);
+    });
+
+    test("текстури комірок: лінійка, двері, торцева стіна", () => {
+        const { left, right, end, entry } = main();
+        // ліва: лінійка (testBL) кожна 4-та комірка, двері в комірці 5 (площина урівень зі стіною)
         expect(left.kinds[0]).toBe("testBL");
         expect(left.kinds[4]).toBe("testBL");
         expect(left.kinds[8]).toBe("testBL");
@@ -70,10 +81,14 @@ describe("compileMap: коридор (перша карта)", () => {
         expect(right.kinds[4]).toBe("testBL");
         expect(right.kinds[8]).toBe("testBL");
         expect(right.kinds[9]).toBe("door");
-        // торцева: двері і testTR
+        // торцева: двері (площина на межі z = 12) і testTR
         expect(end.kinds).toEqual(["door", "testTR"]);
         // вхідна: цегла
         expect(entry.kinds).toEqual(["brick", "brick"]);
+    });
+
+    test("двері мають межу (edge) кожні", () => {
+        expect(lv.doors.map(d => d.edge).sort()).toEqual(["E", "S", "W"]);
     });
 
     test("три двері на карті, центри комірок у світових координатах", () => {
@@ -97,7 +112,9 @@ describe("compileMap: нормаль відрізка завжди дивить�
                 const mz = w.az + (w.bz - w.az) * t;
                 // трохи в бік нормалі: прохідна комірка; трохи проти нормалі: стіна
                 expect(isWalkableAt(lv, origin, mx + w.nx * 0.1, mz + w.nz * 0.1)).toBe(true);
-                expect(isWalkableAt(lv, origin, mx - w.nx * 0.1, mz - w.nz * 0.1)).toBe(false);
+                if (!w.doors[c]) {
+                    expect(isWalkableAt(lv, origin, mx - w.nx * 0.1, mz - w.nz * 0.1)).toBe(false);
+                }
                 // напрямок A → B відповідає правилу n = (dz, −dx)
                 const dx = (w.bx - w.ax) / Math.hypot(w.bx - w.ax, w.bz - w.az);
                 const dz = (w.bz - w.az) / Math.hypot(w.bx - w.ax, w.bz - w.az);
@@ -148,8 +165,8 @@ describe("compileMap: злиття граней", () => {
     });
 
     test("двері всередині стіни не розривають відрізок і позначаються у doors", () => {
-        // двері в правій стіні (останній стовпець), посередині
-        const r = compileMap(base(["#####", "#S..#", "#...D", "#...#", "#####"]));
+        // двері в правій стіні (проєм у стовпці 4), площина урівень зі стіною з боку кімнати (edge W)
+        const r = compileMap(base(["######", "#S..##", "#...d#", "#...##", "######"]));
         expect(r.issues).toEqual([]);
         const lv = r.map!.levels[0];
         const east = lv.walls.find(w => w.nx === -1)!; // права стіна, видима з прохідної сторони (-x)
@@ -198,11 +215,26 @@ describe("compileMap: помилки і попередження", () => {
         expect(errors(["###", "#S#", "###"], { heightCells: 1.5 }).join("|")).toMatch(/heightCells/);
     });
 
-    test("двері без прохідного сусіда дають попередження, не помилку", () => {
-        const r = compileMap(base(["#####", "#S.##", "###D#", "#####"]));
+    test("двері без прохідної комірки за межею дають помилку", () => {
+        expect(errors(["#####", "#S.##", "###D#", "#####"]).join("|")).toMatch(/за межею E має бути прохідна комірка/);
+    });
+
+    test("двері без поля edge дають помилку", () => {
+        const m = base(["######", "#S..d#", "######"]);
+        m.legend["d"] = { door: "door" };
+        expect(compileMap(m).issues.map(i => i.message).join("|")).toMatch(/потрібне поле edge/);
+    });
+
+    test("edge у запису, що не є дверима, дає помилку", () => {
+        const m = base(["###", "#S#", "###"]);
+        m.legend["#"] = { wall: "brick", edge: "N" };
+        expect(compileMap(m).issues.map(i => i.message).join("|")).toMatch(/edge дозволено лише для дверей/);
+    });
+
+    test("двері посеред відкритого місця дають попередження: проєм не закритий", () => {
+        const r = compileMap(base(["#####", "#S..#", "#.D.#", "#####"]));
         expect(r.issues.filter(i => i.severity === "error")).toEqual([]);
-        expect(r.issues.some(i => i.severity === "warning" && /Двері не межують/.test(i.message))).toBe(true);
-        expect(r.map).toBeDefined();
+        expect(r.issues.some(i => i.severity === "warning" && /не закривають проєм/.test(i.message))).toBe(true);
     });
 });
 
@@ -252,9 +284,9 @@ describe("cellAt / isWalkableAt", () => {
         const r = compileMap(corridor1 as MapJson, { knownTextures: KNOWN });
         const lv = r.map!.levels[0];
         const o = r.map!.origin;
-        expect(cellAt(lv, o, -0.5, 0.5)).toEqual({ col: 1, row: 12 });
-        expect(cellAt(lv, o, 0.5, 11.5)).toEqual({ col: 2, row: 1 });
-        expect(cellAt(lv, o, -3, 0)).toBeUndefined();
+        expect(cellAt(lv, o, -0.5, 0.5)).toEqual({ col: 2, row: 13 });
+        expect(cellAt(lv, o, 0.5, 11.5)).toEqual({ col: 3, row: 2 });
+        expect(cellAt(lv, o, -4, 0)).toBeUndefined();
         expect(isWalkableAt(lv, o, 0, 6)).toBe(true);
         expect(isWalkableAt(lv, o, -1.5, 6)).toBe(false); // стіна
     });

@@ -87,9 +87,41 @@ describe("bunker1: власна карта на два поверхи", () => {
                     const mx = w.ax + (w.bx - w.ax) * t;
                     const mz = w.az + (w.bz - w.az) * t;
                     expect(isWalkableAt(lv, map.origin, mx + w.nx * 0.1, mz + w.nz * 0.1)).toBe(true);
-                    expect(isWalkableAt(lv, map.origin, mx - w.nx * 0.1, mz - w.nz * 0.1)).toBe(false);
+                    if (!w.doors[c]) {
+                        expect(isWalkableAt(lv, map.origin, mx - w.nx * 0.1, mz - w.nz * 0.1)).toBe(false);
+                    }
                 }
             }
+        }
+    });
+
+    test("кожна стіна поруч із комірками дверей має грань у бік дверей (бічні стінки проєму)", () => {
+        let sides = 0;
+        let withFace = 0;
+        for (const d of ground.doors) {
+            for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                const c = d.col + dc;
+                const r = d.row + dr;
+                if (ground.cells[r]?.[c]?.type !== "wall") {
+                    continue;
+                }
+                sides++;
+                // нормаль грані сусідньої стіни вказує на комірку дверей: (-dc, +dr) у (x, z), бо рядок росте на південь
+                if (ground.walls.some(w => w.cellRefs.some((ref, i) => ref.col === c && ref.row === r && w.nx === -dc && w.nz === dr && !w.doors[i]))) {
+                    withFace++;
+                }
+            }
+        }
+        expect(sides).toBeGreaterThan(0);
+        expect(withFace).toBe(sides);
+    });
+
+    test("кожні двері дають дві грані площини (з обох боків), обидві з текстурою дверей", () => {
+        for (const d of ground.doors) {
+            const faces = ground.walls.flatMap(w => w.cellRefs.map((ref, i) => ({ ref, w, door: w.doors[i] }))).filter(f => f.door && f.ref.col === d.col && f.ref.row === d.row);
+            expect(faces).toHaveLength(2);
+            expect(faces[0].w.nx + faces[1].w.nx).toBe(0);
+            expect(faces[0].w.nz + faces[1].w.nz).toBe(0);
         }
     });
 

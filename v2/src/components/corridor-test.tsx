@@ -113,6 +113,17 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     });
     const FACES_WITH_NAME: number[] = NAMES.map((_, i) => CELL_NAME.filter(x => x === i).length);
     const capOf = (ni: number, L: number): number => Math.min(POOL_CAP_FACES[L], FACES_WITH_NAME[ni]);
+    const isDoorName = (ni: number): boolean => NAMES[ni].startsWith("door");
+    const POOL_ORDER: { ni: number; L: number }[] = [];
+    for (const doors of [true, false]) {
+        for (let L = NL - 1; L >= 0; L--) {
+            for (let ni = 0; ni < NAMES.length; ni++) {
+                if (isDoorName(ni) === doors && capOf(ni, L) > 0) {
+                    POOL_ORDER.push({ ni, L });
+                }
+            }
+        }
+    }
     const NODES = NAMES.reduce((a, _, ni) => a + LEVELS.reduce((b, l, L) => b + l.n * capOf(ni, L), 0), 0);
 
     // вузли й стан «показано» за рівнями: індекс = комірка * n + k
@@ -125,6 +136,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     const faceList: FaceList = { items: new Int32Array(FACES.count), count: 0 }; // видимі в цьому кадрі
     const prevFaces = new Int32Array(FACES.count); // видимі в попередньому (для скидання рівня деталізації)
     let prevCount = 0;
+    const faceDist = new Float32Array(FACES.count); // квадрат відстані до центру грані (для сортування)
     const visible = new Uint8Array(FACES.count); // грані, що видно променями (кожен кадр)
     const cur: number[] = new Array(NCELLS).fill(-1); // поточний рівень комірки, -1 = прихована
     const [hud, setHud] = createSignal("FPS -");
@@ -427,6 +439,27 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 cur[prevFaces[i]] = -1;
             }
         }
+        // видимі грані від дальньої до ближньої (відстань до центру грані): слоти пулу заповнюються в цьому порядку,
+        // тож у дереві пізніший вузол (ближча грань) малюється поверх
+        const nf = faceList.count;
+        for (let fi = 0; fi < nf; fi++) {
+            const f = faceList.items[fi];
+            const w = WALLS[FACE_WALL[f]];
+            const t = (FACE_POS[f] + 0.5) / w.cells;
+            const ddx = w.ax + (w.bx - w.ax) * t - camX;
+            const ddz = w.az + (w.bz - w.az) * t - camZ;
+            faceDist[f] = ddx * ddx + ddz * ddz;
+        }
+        for (let a = 1; a < nf; a++) {
+            const v = faceList.items[a];
+            const dv = faceDist[v];
+            let b = a - 1;
+            while (b >= 0 && faceDist[faceList.items[b]] < dv) {
+                faceList.items[b + 1] = faceList.items[b];
+                b--;
+            }
+            faceList.items[b + 1] = v;
+        }
         for (let fi = 0; fi < faceList.count; fi++) {
             const ci = faceList.items[fi];
             prevFaces[fi] = ci;
@@ -521,11 +554,16 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
 
     return (
         <group scale={[UI_SCALE, UI_SCALE]}>
-            {NAMES.map((name, ni) => (
-                <group>
-                    {LEVELS.map((l, L) => {
-                        const cap = capOf(ni, L);
-                        return Array.from({ length: l.n * cap }, (_, i) => (
+            {/* Порядок малювання = порядок у дереві, тож він має наближати «далеке першим, ближче поверх»:
+                1) пули дверей першими (площина дверей завжди позаду ближчих стін і стінок ніші);
+                2) далі від грубого рівня (далекі грані) до тонкого (ближні), у межах рівня за текстурами;
+                3) у межах пулу слоти заповнюються від дальньої грані до ближньої (сортування в кадрі). */}
+            {POOL_ORDER.map(({ ni, L }) => {
+                const l = LEVELS[L];
+                const cap = capOf(ni, L);
+                return (
+                    <group>
+                        {Array.from({ length: l.n * cap }, (_, i) => (
                             <poster
                                 ref={(n: DomNode) => {
                                     nodes[ni][L][i] = n;
@@ -533,12 +571,12 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                                 visible={false}
                                 width={l.w}
                                 height={WALL_TEX_H_PX}
-                                uri={levelUri(name, L, Math.floor(i / cap))}
+                                uri={levelUri(NAMES[ni], L, Math.floor(i / cap))}
                             />
-                        ));
-                    })}
-                </group>
-            ))}
+                        ))}
+                    </group>
+                );
+            })}
             <rectangle
                 ref={(n: DomNode) => {
                     flashNode = n;

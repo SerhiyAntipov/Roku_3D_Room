@@ -2,7 +2,7 @@
 import bunker1 from "../data/bunker1.json";
 import corridor1 from "../data/corridor1.json";
 import { compileMap } from "../compile";
-import { isSolidCell, moveWithCollision } from "../collision";
+import { isClosedDoor, isSolidCell, moveWithCollision } from "../collision";
 import type { CompiledMap, MapJson } from "../types";
 
 const KNOWN = ["brick", "testBL", "testTR", "door"];
@@ -61,9 +61,10 @@ describe("двері", () => {
     // двері ліворуч у комірці (col 0, row 7) (світові x ∈ [-2, -1], z ∈ [5, 6])
     const doorCell = cLevel.doors.find(d => d.x < 0 && d.z > 5 && d.z < 6)!;
 
-    test("закриті двері тверді", () => {
+    test("закриті двері тверді (площина на межі комірки)", () => {
         expect(doorCell).toBeDefined();
-        expect(isSolidCell(cLevel, doorCell.col, doorCell.row)).toBe(true);
+        expect(isSolidCell(cLevel, doorCell.col, doorCell.row)).toBe(false); // комірка дверей це проєм
+        expect(isClosedDoor(cLevel, doorCell.col, doorCell.row)).toBe(true);
         const r = walk(corridor, { x: -0.5, z: 5.5 }, { x: -1.8, z: 5.5 });
         expect(r.x).toBeCloseTo(-1 + R, 5);
     });
@@ -79,10 +80,19 @@ describe("двері", () => {
         expect(side.z).toBeLessThanOrEqual(6 - R + 1e-6);
     });
 
+    test("зачинені двері тримають і зсередини ніші: площина на межі, не весь блок", () => {
+        const end = cLevel.doors.find(d => d.z > 12)!; // edge S, площина z = 12
+        const inside = walk(corridor, { x: end.x, z: 12.6 }, { x: end.x, z: 11 });
+        expect(inside.z).toBeCloseTo(12 + R, 5);
+        // з коридору до площини можна підійти впритул, ніша вільна лише при відкритих дверях
+        const outside = walk(corridor, { x: end.x, z: 10 }, { x: end.x, z: 14 });
+        expect(outside.z).toBeCloseTo(12 - R, 5);
+    });
+
     test("інші двері лишаються тверді, коли відкрито лише одні", () => {
         const open = (c: number, r: number): boolean => c === doorCell.col && r === doorCell.row;
         const end = cLevel.doors.find(d => d.z > 12)!;
-        expect(isSolidCell(cLevel, end.col, end.row, open)).toBe(true);
+        expect(isClosedDoor(cLevel, end.col, end.row, open)).toBe(true);
     });
 });
 
@@ -96,15 +106,15 @@ describe("bunker1: прохід від старту крізь двері", () =
 
     test("зачинені двері казарми блокують шлях на схід", () => {
         const r = walk(bunker, { x: start.x, z: start.z }, { x: 20, z: start.z });
-        expect(r.x).toBeLessThan(10); // двері в стіні x = 10
+        expect(r.x).toBeLessThan(11); // площина перших дверей на межі x = 11 (клітинка x 10..11, edge E)
         expect(r.hit).toBe(true);
     });
 
     test("з відкритими дверима шлях на схід вільний аж до наступних зачинених дверей", () => {
-        // двері у x = 10 і x = 13 відкриті, далі південна зала (x 14..33), двері x = 34 зачинені
+        // двері в клітинках x = 10 і x = 13 відкриті, далі південна зала (x 14..33), двері 17 (x 34..35) зачинені
         const open = (c: number, r: number): boolean => r === 28 && (c === 10 || c === 13); // рядок 28 зверху = z 5..6
         const r = walk(bunker, { x: start.x, z: start.z }, { x: 40, z: start.z }, open);
-        expect(r.x).toBeCloseTo(34 - R, 4);
+        expect(r.x).toBeCloseTo(35 - R, 4); // двері 17: клітинка x 34..35, площина на межі x = 35
     });
 
     test("усі комірки підлоги (не двері) пройдені колом радіуса 0.25: коло в центрі комірки не перетинає стіни", () => {

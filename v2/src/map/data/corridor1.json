@@ -2,33 +2,64 @@
     "name": "corridor1",
     "version": 1,
     "heightCells": 2,
-    "origin": { "x": -2, "z": -1 },
+    "origin": {
+        "x": -3,
+        "z": -2
+    },
     "legend": {
-        "#": { "wall": "brick" },
-        "T": { "wall": "testBL" },
-        "t": { "wall": "testTR" },
-        "D": { "door": "door" },
-        ".": { "floor": true },
-        "S": { "start": true, "yawDeg": 0 }
+        "#": {
+            "wall": "brick"
+        },
+        "T": {
+            "wall": "testBL"
+        },
+        "t": {
+            "wall": "testTR"
+        },
+        ".": {
+            "floor": true
+        },
+        "S": {
+            "start": true,
+            "yawDeg": 0
+        },
+        "^": {
+            "door": "door",
+            "edge": "N"
+        },
+        "v": {
+            "door": "door",
+            "edge": "S"
+        },
+        ">": {
+            "door": "door",
+            "edge": "E"
+        },
+        "<": {
+            "door": "door",
+            "edge": "W"
+        }
     },
     "levels": [
         {
             "name": "ground",
             "rows": [
-                "#Dt#",
-                "#..T",
-                "#..#",
-                "#..#",
-                "T..#",
-                "#..T",
-                "#..#",
-                "D..#",
-                "T..#",
-                "#..T",
-                "#..D",
-                "#..#",
-                "TS.#",
-                "####"
+                "######",
+                "##vt##",
+                "##..T#",
+                "##..##",
+                "##..##",
+                "#T..##",
+                "##..T#",
+                "##..##",
+                "#>..##",
+                "#T..##",
+                "##..T#",
+                "##..<#",
+                "##..##",
+                "#TS.##",
+                "######",
+                "######"
             ]
         }
     ]

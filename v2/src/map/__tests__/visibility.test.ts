@@ -52,7 +52,7 @@ describe("коридор: що видно", () => {
                     const mx = w.ax + (w.bx - w.ax) * t;
                     const mz = w.az + (w.bz - w.az) * t;
                     const facing = (cx - mx) * w.nx + (cz - mz) * w.nz > 0;
-                    if (facing && mz > cz + 0.5 && v[ci] === 0) {
+                    if (facing && mz > cz + 0.5 && mz <= 12 + 1e-9 && Math.abs(mx) <= 1 + 1e-9 && v[ci] === 0) { // лише коридор: ніші за площинами дверей приховані
                         missing++;
                         console.log(`пропущено з (${cx},${cz}): грань (${mx.toFixed(2)},${mz.toFixed(2)}) n=(${w.nx},${w.nz})`);
                     }
@@ -100,6 +100,80 @@ describe("коридор: що видно", () => {
         const doorCell = lv.doors.find(d => d.z > 12)!;
         const opened = cast(-0.5, 6, 0, (c, r) => c === doorCell.col && r === doorCell.row);
         expect(Array.from(opened)).not.toEqual(Array.from(closed));
+    });
+});
+
+describe("двері на межі комірки: площина, ніша", () => {
+    const lv = corridor.levels[0];
+    const idx = buildFaceIndex(lv);
+    const doorCell = lv.doors.find(d => d.z > 12)!; // торцеві двері, площина на межі z = 12 (edge S)
+    const faceOf = (nz: number): number => {
+        let ci = 0;
+        for (const w of lv.walls) {
+            for (let c = 0; c < w.cells; c++, ci++) {
+                if (w.cellRefs[c].col === doorCell.col && w.cellRefs[c].row === doorCell.row && w.doors[c] && w.nz === nz) {
+                    return ci;
+                }
+            }
+        }
+        return -1;
+    };
+    const backWall = (): number => {
+        let ci = 0;
+        for (const w of lv.walls) {
+            for (let c = 0; c < w.cells; c++, ci++) {
+                if (w.nz === -1 && w.az === 13 && w.ax <= -0.5 && w.bx >= -0.5 && !w.doors[c]) {
+                    return ci;
+                }
+            }
+        }
+        return -1;
+    };
+    const open = (c: number, r: number): boolean => c === doorCell.col && r === doorCell.row;
+
+    test("із коридору зачинені двері видно, ніша за ними (задня стінка) ні", () => {
+        const v = castVisibleFaces(lv, corridor.origin, idx, -0.5, 6, 0, OPTS);
+        expect(faceOf(-1)).toBeGreaterThanOrEqual(0);
+        expect(v[faceOf(-1)]).toBe(1);
+        expect(v[backWall()]).toBe(0);
+    });
+
+    test("відкриті двері: площина зникає, видно задню стінку ніші", () => {
+        const v = castVisibleFaces(lv, corridor.origin, idx, -0.5, 6, 0, { ...OPTS, isDoorOpen: open });
+        expect(v[backWall()]).toBe(1);
+    });
+
+    test("зсередини ніші бачимо внутрішню грань площини, а коридор за нею ні", () => {
+        const v = castVisibleFaces(lv, corridor.origin, idx, -0.5, 12.5, Math.PI, OPTS);
+        expect(v[faceOf(1)]).toBe(1);
+        expect(count(v)).toBeLessThan(10);
+    });
+});
+
+describe("грані за зачиненими дверима не позначаються (знімок: x 7.0, z 6.4, yaw -48, двері 11)", () => {
+    const lv = bunker.levels[0];
+    const idx = buildFaceIndex(lv);
+    // двері 11: клітинка x 5..6, z 10..11, edge N (площина z = 11); за ними коридор: стіни x = 5 і x = 6 при z 11..12
+    test("стіна коридору за дверима (x = 5, z 11..12) невидима, стінка ніші (z 10..11) видима", () => {
+        const v = castVisibleFaces(lv, bunker.origin, idx, 7.0, 6.4, (-48 * Math.PI) / 180, { rays: 120, halfTan: 640 / 700, maxDist: 60 });
+        let behind = 0;
+        let jamb = 0;
+        let ci = 0;
+        for (const w of lv.walls) {
+            for (let c = 0; c < w.cells; c++, ci++) {
+                const t = (c + 0.5) / w.cells;
+                const mx = w.ax + (w.bx - w.ax) * t;
+                const mz = w.az + (w.bz - w.az) * t;
+                if (w.nx === 1 && Math.abs(mx - 5) < 1e-9 && mz > 11 && mz < 12 && v[ci] === 1) {
+                    behind++;
+                }
+                if (w.nx === 1 && Math.abs(mx - 5) < 1e-9 && mz > 10 && mz < 11 && v[ci] === 1) {
+                    jamb++;
+                }
+            }
+        }
+        expect(jamb).toBe(1);
+        expect(behind).toBe(0);
     });
 });
 

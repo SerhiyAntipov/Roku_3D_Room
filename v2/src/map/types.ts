@@ -1,11 +1,19 @@
 // Модуль карт: типи формату (JSON) і результату компіляції. Чистий TypeScript, без залежності від SDK.
 
+/** Межа комірки: N = більший z (рядок угору), S = менший z, E = більший x, W = менший x. */
+export type DoorEdge = "N" | "S" | "E" | "W";
+
 /** Запис легенди: що означає символ у сітці. Рівно одне з: wall, door, floor, start, stairs. */
 export interface LegendEntry {
     /** Стіна з текстурою (id текстури, напр. "brick"). */
     wall?: string;
-    /** Двері з текстурою (id), для стін це така сама суцільна комірка, але зі станом «відкрито». */
+    /**
+     * Двері з текстурою (id). Комірка дверей прохідна (це проєм у стіні); сама стулка тонка площина на межі комірки,
+     * яку задає `edge`. Відкриті двері: площина зникає.
+     */
     door?: string;
+    /** Для дверей: на якій межі комірки стоїть площина: N (більший z, вгору по карті), S, E, W. */
+    edge?: DoorEdge;
     /** Прохідна підлога. */
     floor?: boolean;
     /** Прохідна підлога зі стартовою точкою гравця. */
@@ -68,6 +76,8 @@ export interface WallSegment {
 export interface CompiledDoor {
     col: number;
     row: number;
+    /** Межа комірки, на якій стоїть площина дверей. */
+    edge: DoorEdge;
     /** Центр комірки дверей у світових координатах. */
     x: number;
     z: number;
@@ -81,7 +91,7 @@ export interface CompiledStairs {
     toLevel: number;
 }
 
-export type CompiledCell = { type: "wall"; texture: string } | { type: "door"; texture: string } | { type: "floor" };
+export type CompiledCell = { type: "wall"; texture: string } | { type: "door"; texture: string; edge: DoorEdge } | { type: "floor" };
 
 export interface CompiledLevel {
     name: string;

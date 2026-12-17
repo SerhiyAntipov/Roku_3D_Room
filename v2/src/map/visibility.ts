@@ -4,7 +4,12 @@
 // кількість граней для малювання залежить від того, що видно, а не від розміру карти.
 
 import type { CompiledLevel } from "./types";
-import { isSolidCell } from "./collision";
+import { isClosedDoor, isSolidCell } from "./collision";
+import type { DoorEdge } from "./types";
+
+// Вектор (x, z) назовні від комірки через межу, на якій стоїть площина дверей
+const EDGE_X: Record<DoorEdge, number> = { N: 0, S: 0, E: 1, W: -1 };
+const EDGE_Z: Record<DoorEdge, number> = { N: 1, S: -1, E: 0, W: 0 };
 
 /** Глобальні індекси граней: стіни за порядком у level.walls, комірки від A до B (як у рендері). */
 export interface FaceIndex {
@@ -84,17 +89,94 @@ export function castVisibleFaces(
     let pRow = -1e9;
     let pNx = 9;
     let pNz = 9;
+    // чи стоїть площина зачинених дверей між двома сусідніми прохідними комірками (a -> b)
+    const planeBetween = (ac: number, ar: number, bc: number, br: number): boolean => {
+        const vx = bc - ac; // напрямок від a до b у світових (x, z): рядок росте на південь
+        const vz = ar - br;
+        if (isClosedDoor(level, ac, ar, opts.isDoorOpen)) {
+            const e = (level.cells[ar][ac] as { edge: DoorEdge }).edge;
+            if (EDGE_X[e] === vx && EDGE_Z[e] === vz) {
+                return true;
+            }
+        }
+        if (isClosedDoor(level, bc, br, opts.isDoorOpen)) {
+            const e = (level.cells[br][bc] as { edge: DoorEdge }).edge;
+            if (EDGE_X[e] === -vx && EDGE_Z[e] === -vz) {
+                return true;
+            }
+        }
+        return false;
+    };
     // позначає грань комірки (c, r) з нормаллю (fnx, fnz), якщо комірка суцільна й камера з боку нормалі
     const tryMark = (c: number, r: number, fnx: number, fnz: number): void => {
         const zc = level.rows - 1 - r; // нижня межа комірки по z у координатах сітки
         const cameraSide = fnz !== 0 ? (fnz > 0 ? pz >= zc + 1 : pz <= zc) : fnx > 0 ? px >= c + 1 : px <= c;
-        if (cameraSide && isSolidCell(level, c, r, opts.isDoorOpen)) {
+        if (cameraSide && isSolidCell(level, c, r)) {
             const f = faces.byKey.get(faceKey(c, r, fnx, fnz));
             if (f !== undefined) {
                 mark(f);
             }
         }
     };
+    // влучання променя в грань (c, r) з нормаллю (hnx, hnz): позначає її, сусідів по лінії й бічні стіни,
+    // заповнює прогалину між сусідніми променями на одній лінії стіни
+    const hit = (c: number, r: number, hnx: number, hnz: number, door: boolean): void => {
+        const idx = faces.byKey.get(faceKey(c, r, hnx, hnz));
+        if (idx === undefined) {
+            pNx = 9;
+            return;
+        }
+        mark(idx);
+        // сусіди по лінії стіни (±1) і бічні стіни в кутах біля цієї грані теж позначаємо, якщо камера з видимого боку:
+        // на відстані промені можуть не влучити в крайню грань (кут між стіною й торцем)
+        // прохідна комірка перед гранню; сусід по лінії не позначається, якщо між їхніми комірками площина зачинених дверей
+        // (інакше з'являється грань за дверима, якої не видно)
+        const fc = hnz !== 0 ? c : c + hnx;
+        const fr = hnz !== 0 ? r - hnz : r;
+        if (hnz !== 0) {
+            if (!planeBetween(fc, fr, fc - 1, fr)) {
+                tryMark(c - 1, r, hnx, hnz);
+            }
+            if (!planeBetween(fc, fr, fc + 1, fr)) {
+                tryMark(c + 1, r, hnx, hnz);
+            }
+            if (door) {
+                tryMark(c - 1, r, 1, 0); // бічні стінки проєму
+                tryMark(c + 1, r, -1, 0);
+            } else {
+                tryMark(c - 1, r - hnz, 1, 0);
+                tryMark(c + 1, r - hnz, -1, 0);
+            }
+        } else {
+            if (!planeBetween(fc, fr, fc, fr - 1)) {
+                tryMark(c, r - 1, hnx, hnz);
+            }
+            if (!planeBetween(fc, fr, fc, fr + 1)) {
+                tryMark(c, r + 1, hnx, hnz);
+            }
+            if (door) {
+                tryMark(c, r - 1, 0, -1);
+                tryMark(c, r + 1, 0, 1);
+            } else {
+                tryMark(c + hnx, r - 1, 0, -1);
+                tryMark(c + hnx, r + 1, 0, 1);
+            }
+        }
+        // на відстані грань менша за крок між променями: якщо сусідні промені влучили в одну лінію стіни
+        // з однаковою нормаллю, усі грані між ними теж видимі
+        if (hnx === pNx && hnz === pNz) {
+            if (hnz !== 0 && r === pRow && Math.abs(c - pCol) > 1) {
+                fillBetween(c, pCol, cc => faces.byKey.get(faceKey(cc, r, hnx, hnz)), mark);
+            } else if (hnx !== 0 && c === pCol && Math.abs(r - pRow) > 1) {
+                fillBetween(r, pRow, rr => faces.byKey.get(faceKey(c, rr, hnx, hnz)), mark);
+            }
+        }
+        pCol = c;
+        pRow = r;
+        pNx = hnx;
+        pNz = hnz;
+    };
+    const startRow = level.rows - 1 - startZi;
     for (let i = 0; i < opts.rays; i++) {
         const s = ((i + 0.5) / opts.rays) * 2 - 1; // -1..1 по екрану
         const dx = fx + rx * s * opts.halfTan;
@@ -107,6 +189,8 @@ export function castVisibleFaces(
         let tMaxZ = dz === 0 ? Infinity : ((dz > 0 ? startZi + 1 - pz : pz - startZi) * tDeltaZ);
         let col = startCol;
         let zi = startZi;
+        let pc = startCol; // попередня комірка променя
+        let pr = startRow;
         const dirLen = Math.hypot(dx, dz);
         for (;;) {
             let t: number;
@@ -127,41 +211,29 @@ export function castVisibleFaces(
                 break;
             }
             const row = level.rows - 1 - zi;
-            if (isSolidCell(level, col, row, opts.isDoorOpen)) {
-                const idx = faces.byKey.get(faceKey(col, row, nx, nz));
-                if (idx !== undefined) {
-                    mark(idx);
-                    // сусіди по лінії стіни (±1) і бічні стіни в кутах біля цієї грані теж позначаємо, якщо камера з видимого боку:
-                    // на відстані промені можуть не влучити в крайню грань (кут між стіною й торцем)
-                    if (nz !== 0) {
-                        tryMark(col - 1, row, nx, nz);
-                        tryMark(col + 1, row, nx, nz);
-                        tryMark(col - 1, row - nz, 1, 0);
-                        tryMark(col + 1, row - nz, -1, 0);
-                    } else {
-                        tryMark(col, row - 1, nx, nz);
-                        tryMark(col, row + 1, nx, nz);
-                        tryMark(col + nx, row - 1, 0, -1);
-                        tryMark(col + nx, row + 1, 0, 1);
-                    }
-                    // на відстані грань менша за крок між променями: якщо сусідні промені влучили в одну лінію стіни
-                    // з однаковою нормаллю, усі грані між ними теж видимі
-                    if (nx === pNx && nz === pNz) {
-                        if (nz !== 0 && row === pRow && Math.abs(col - pCol) > 1) {
-                            fillBetween(col, pCol, c => faces.byKey.get(faceKey(c, row, nx, nz)), mark);
-                        } else if (nx !== 0 && col === pCol && Math.abs(row - pRow) > 1) {
-                            fillBetween(row, pRow, r => faces.byKey.get(faceKey(col, r, nx, nz)), mark);
-                        }
-                    }
-                    pCol = col;
-                    pRow = row;
-                    pNx = nx;
-                    pNz = nz;
-                } else {
-                    pNx = 9;
+            // зачинені двері: площина на межі комірки, промінь перетинає її, виходячи з комірки дверей або входячи в неї
+            const mx = -nx; // напрямок руху променя через межу
+            const mz = -nz;
+            if (isClosedDoor(level, pc, pr, opts.isDoorOpen)) {
+                const e = (level.cells[pr][pc] as { edge: DoorEdge }).edge;
+                if (EDGE_X[e] === mx && EDGE_Z[e] === mz) {
+                    hit(pc, pr, nx, nz, true); // дивимось зсередини проєму: нормаль проти руху
+                    break;
                 }
+            }
+            if (isClosedDoor(level, col, row, opts.isDoorOpen)) {
+                const e = (level.cells[row][col] as { edge: DoorEdge }).edge;
+                if (EDGE_X[e] === -mx && EDGE_Z[e] === -mz) {
+                    hit(col, row, nx, nz, true); // ззовні: входимо через межу дверей
+                    break;
+                }
+            }
+            if (isSolidCell(level, col, row)) {
+                hit(col, row, nx, nz, false);
                 break;
             }
+            pc = col;
+            pr = row;
         }
     }
     return res;
