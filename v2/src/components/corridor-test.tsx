@@ -40,6 +40,8 @@ import {
 import { ACTION_MESSAGE_MS, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
 import type { HoldAction, PressAction } from "../config/controls";
 import { moveWithCollision } from "../map/collision";
+import { ENV, resolveTint } from "../config/environment";
+import type { ZoneTint } from "../config/environment";
 import { TOUR_LOOK_AMP_DEG, TOUR_LOOK_PERIOD_S, TOUR_SPEED_CELLS_PER_S, TOURS } from "../config/tour";
 import { buildTour } from "../map/tour";
 import { spanVisibleSpaces } from "../map/portals";
@@ -95,7 +97,15 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     const DOORS = D.findDoors();
     const GEOM = buildFaceGeom(LEVEL); // геометрія граней для буфера перекриття (spans)
     const spanRes = makeSpanResult(GEOM.count);
-    const SPACES = buildSpaces(LEVEL, MAP.origin, GEOM); // простори й портали: кандидати лише з простору камери та видимих крізь портали
+    const SPACES = buildSpaces(LEVEL, MAP.origin, GEOM);
+    // зони з власним кольором: простір за точкою з конфігу
+    const ZONE_OF_SPACE = new Map<number, ZoneTint>();
+    for (const z of ENV.zones[MAP.name] ?? []) {
+        const sid = spaceAt(SPACES, z.at[0], z.at[1]);
+        if (sid >= 0) {
+            ZONE_OF_SPACE.set(sid, z);
+        }
+    } // простори й портали: кандидати лише з простору камери та видимих крізь портали
     const FACE_WALL: number[] = []; // грань -> індекс стіни
     const FACE_POS: number[] = []; // грань -> номер комірки в стіні
     WALLS.forEach((w, wi) => {
@@ -160,6 +170,10 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     // Авто-тур по карті (детермінований, див. map/tour.ts): камера їде по ламаній із постійною швидкістю, двері на шляху відкриті
     const tourPoints = TOURS[MAP.name] as [number, number][] | undefined;
     const tour = tourPoints !== undefined ? buildTour(tourPoints) : undefined;
+    let floorNode: DomNode | undefined; // підлога й стеля: статичні площини, тон міняється лише при переході між просторами
+    let ceilingNode: DomNode | undefined;
+    let envZone: ZoneTint | undefined; // зона, тон якої зараз застосовано (undefined = базова палітра)
+    let envApplied = "";
     let tourT0 = Date.now();
     let tourLap = 0;
     const lapFps: number[] = [];
@@ -524,6 +538,19 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         const tC = Date.now();
         const spanOpts = { cx: CX, fov: FOV, width: SCREEN_WIDTH, near: NEAR_PLANE, maxDist: VIS_MAX_DIST, minPx: 1, hidden: doorOpen };
         const camSpace = spaceAt(SPACES, camX, camZ);
+        // тон підлоги й стелі за зоною камери (змінюється лише при переході в іншу зону)
+        const zoneNow = camSpace >= 0 ? ZONE_OF_SPACE.get(camSpace) : undefined;
+        if (zoneNow !== envZone || envApplied === "") {
+            envZone = zoneNow;
+            const tint = resolveTint(zoneNow, ENV.flashlight.on);
+            envApplied = `${tint.floor}/${tint.ceiling}`;
+            if (floorNode !== undefined) {
+                setProp(floorNode, "blendColor", tint.floor);
+            }
+            if (ceilingNode !== undefined && ENV.ceilingEnabled) {
+                setProp(ceilingNode, "blendColor", tint.ceiling);
+            }
+        }
         if (camSpace >= 0) {
             spanVisibleSpaces(GEOM, SPACES, camSpace, camX, camZ, yaw, spanOpts, spanRes);
         } else {
@@ -667,6 +694,28 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 1) пули дверей першими (площина дверей завжди позаду ближчих стін і стінок ніші);
                 2) далі від грубого рівня (далекі грані) до тонкого (ближні), у межах рівня за текстурами;
                 3) у межах пулу слоти заповнюються від дальньої грані до ближньої (сортування в кадрі). */}
+            {/* Підлога й стеля: статичні площини під стінами (перші в дереві), градієнт × тон простору (ENV, config/environment.ts) */}
+            <poster
+                ref={(n: DomNode) => {
+                    ceilingNode = n;
+                }}
+                visible={ENV.ceilingEnabled}
+                uri={`${ARTS_BASE_URL}${ENV.ceilingTexture}?v=${ASSET_VERSION}`}
+                translation={[0, 0]}
+                width={SCREEN_WIDTH}
+                height={CY}
+                blendColor={resolveTint(undefined, ENV.flashlight.on).ceiling}
+            />
+            <poster
+                ref={(n: DomNode) => {
+                    floorNode = n;
+                }}
+                uri={`${ARTS_BASE_URL}${ENV.floorTexture}?v=${ASSET_VERSION}`}
+                translation={[0, CY]}
+                width={SCREEN_WIDTH}
+                height={SCREEN_HEIGHT - CY}
+                blendColor={resolveTint(undefined, ENV.flashlight.on).floor}
+            />
             {POOL_ORDER.map(({ ni, L }) => {
                 const l = LEVELS[L];
                 const cap = capOf(ni, L);
