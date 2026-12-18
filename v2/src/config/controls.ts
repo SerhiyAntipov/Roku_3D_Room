@@ -1,13 +1,13 @@
 // Конфіг керування: усе, що стосується пульта й дій гравця, в одному місці.
 // Імена клавіш як у SceneGraph `onKeyEvent` (BrightScript-сцена передає їх у TS без змін):
-//   up, down, left, right, OK, back, play, replay, rev, fwd, options
+//   up, down, left, right, OK, back, play, replay, rewind, fastforward, options
 // Для перевірки без пульта через ECP: keydown/keyup з іменами Up, Down, Left, Right, Select (=OK), Play, Info (=options).
 
 /** Дії, що діють, поки клавіша утримується. */
 export type HoldAction = "moveForward" | "moveBack" | "turnLeft" | "turnRight";
 
 /** Дії одноразові (спрацьовують при натисканні). */
-export type PressAction = "interact" | "shoot" | "openDoor" | "toggleCamera" | "toggleMusic";
+export type PressAction = "interact" | "shoot" | "openDoor" | "toggleCamera" | "toggleMusic" | "weaponPrev" | "weaponNext";
 
 /** Утримувані клавіші. */
 export const HOLD_BINDINGS: Record<string, HoldAction> = {
@@ -21,7 +21,10 @@ export const HOLD_BINDINGS: Record<string, HoldAction> = {
 export const PRESS_BINDINGS: Record<string, PressAction> = {
     OK: "shoot",
     replay: "interact", // кнопка Replay (кругла стрілка): двері перед тобою -> відкрити/зачинити; приз чи бонус поруч -> забрати
-    fwd: "toggleMusic", // кнопка перемотки вперед: музика вкл/викл
+    rewind: "weaponPrev", // перемотка назад / вперед (у SceneGraph це rewind і fastforward): зброя по колу (музика буде в меню)
+    fastforward: "weaponNext",
+    rev: "weaponPrev", // запасні імена
+    fwd: "weaponNext",
     play: "toggleCamera" // перемикає ручне керування й авто-демо камери (для замірів)
 };
 

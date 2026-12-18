@@ -8,6 +8,7 @@ export interface SfxDef {
 
 export const SFX: Record<string, SfxDef> = {
     shoot: { files: ["pistol"], volume: 55 },
+    knife: { files: ["knife"], volume: 55 },
     dryFire: { files: ["switch"], volume: 40 },
     pickCoin: { files: ["pickup"], volume: 50 },
     pickAmmo: { files: ["ammo"], volume: 55 },
@@ -37,6 +38,6 @@ export const SFX_HEARD_DIST = 14;
  * Музика займає один слот, тож постійно завантажені (по вузлу на файл) лише SFX_CORE: до 8 найчастіших і найчутливіших до затримки звуків.
  * Решта звуків (SFX_CORE їх не містить) грає один спільний вузол: uri міняється перед відтворенням, звук стартує після завантаження (~0.1-0.3 с).
  */
-export const SFX_CORE: string[] = ["pistol", "pickup", "ammo", "health", "door", "machine-gun", "enemy-pain", "player-pain-1"];
+export const SFX_CORE: string[] = ["pistol", "knife", "pickup", "ammo", "door", "machine-gun", "enemy-pain", "player-pain-1"];
 /** Усі файли, які використовує SFX (для перевірки наявності на CDN). */
 export const SFX_FILES: string[] = Array.from(new Set(Object.values(SFX).flatMap(d => d.files)));

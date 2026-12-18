@@ -55,9 +55,11 @@ import { createEnemyState, hurtEnemy, lineOfSight, stepEnemy } from "../map/ai";
 import { makeRng, pickSpawnCell } from "../map/spawn";
 import { rollLoot } from "../map/loot";
 import { aimAssistTurn, pickTarget, type AimTarget } from "../map/aim";
+import { autoKnifeIfEmpty, cycleWeapon, expireTemp, newWeaponState, pistolBackIfAmmo } from "../map/weapon-logic";
+import { KNIFE_IDX, PISTOL_IDX, WEAPON_BASE, WEAPON_VIEW, WEAPONS } from "../config/weapons";
 import type { EnemyState } from "../map/ai";
 import { ENEMY_AI, ENEMY_CORPSE, ENEMY_LOOT, ENEMY_SPAWN, ENEMY_DEATH_FRAMES, ENEMY_DEATH_FRAME_S, ENEMY_PAIN_FRAME, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
-import { MUSIC, STATUS_BAR } from "../config/hud";
+import { CROSSHAIR, MUSIC, STATUS_BAR } from "../config/hud";
 import { SFX, SFX_BASE, SFX_CORE, SFX_HEARD_DIST, SFX_MAX_CHANNELS, SFX_MAX_LEN_S } from "../config/sounds";
 import { AUTO_PICKUP_RANGE, ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
@@ -562,6 +564,10 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         playerAmmo = PLAYER_STATS.ammo;
         playerDead = false;
         deathT = 0;
+        Object.assign(wst, newWeaponState(PISTOL_IDX));
+        attackT = -1;
+        switchT = -1;
+        shownW = PISTOL_IDX;
         pX = START.x;
         pZ = START.z;
         pYaw = START.yawDeg * DEG;
@@ -626,44 +632,181 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
     };
 
-    /** Постріл гравця: нічого не робить без патронів; влучає у найближчого ворога під прицілом (центр екрана) з прямою видимістю. */
-    const shoot = (): void => {
-        if (playerDead) {
-            return;
-        }
-        if (!auto && playerAmmo <= 0) {
-            say("Немає патронів");
-            playSfx("dryFire");
-            return;
-        }
+    // --- Зброя від першої особи (config/weapons.ts, map/weapon-logic.ts): пістолет і ніж, перемикання REV/FWD по колу, автозаміна на ніж без патронів ---
+    const wst = newWeaponState(PISTOL_IDX);
+    let attackT = -1; // час від початку атаки, с; -1 не атакує
+    let attackHit = false;
+    let shownW = PISTOL_IDX; // яка зброя зараз показана (може відставати від wst під час анімації заміни)
+    let switchT = -1; // анімація заміни: опускання, потім піднімання; -1 нема
+    const weaponHasAmmo = (i: number): boolean => !WEAPONS[i].needsAmmo || playerAmmo > 0;
+    const attackLen = (i: number): number => WEAPONS[i].attack.reduce((t, f) => t + f[1], 0);
+
+    /** Удар/постріл у момент урону: ціль під прицілом (точне влучання, інакше автоприцілювання) у межах дальності зброї, з прямою видимістю. */
+    const weaponHit = (wi: number): void => {
+        const def = WEAPONS[wi];
+        let msg = def.actionLabel;
         if (!auto) {
-            playerAmmo--;
-        }
-        console.log(`[v2] action shoot ammo=${playerAmmo}`);
-        playSfx("shoot");
-        flash(flashNode, SHOOT.flashMs);
-        let msg = "Постріл";
-        if (!auto) {
-            // ціль: точне влучання під прицілом, інакше автоприцілювання (AUTO_AIM, параметр ENEMY_TYPES[...].autoAim)
             refreshAimTargets();
-            const best = pickTarget(aimTargets, curX, curZ, curYaw, AUTO_AIM, i => lineOfSight(LEVEL, MAP.origin, curX, curZ, actorX[i], actorZ[i], isDoorOpenAt));
-            const bestZ = best >= 0 ? (actorX[best] - curX) * Math.sin(curYaw) + (actorZ[best] - curZ) * Math.cos(curYaw) : 0;
+            const best = pickTarget(aimTargets, curX, curZ, curYaw, AUTO_AIM, i => lineOfSight(LEVEL, MAP.origin, curX, curZ, actorX[i], actorZ[i], isDoorOpenAt), def.rangeCells ?? Infinity);
             if (best >= 0) {
                 const es = enemyState[best];
                 msg = "Влучив";
-                if (hurtEnemy(es, PLAYER_STATS.playerDamage)) {
+                if (hurtEnemy(es, def.damage)) {
                     deathSpace[best] = spaceAt(SPACES, actorX[best], actorZ[best]);
                     msg = "Ворога знищено";
                     playSfx("enemyDeath", actorX[best], actorZ[best]);
                 } else {
                     playSfx("enemyPain", actorX[best], actorZ[best]);
                 }
-                console.log(`[v2] combat hit enemy=${best} hp=${es.hp} dist=${bestZ.toFixed(2)}`);
+                console.log(`[v2] combat hit weapon=${def.id} enemy=${best} hp=${es.hp}`);
                 dirty = true;
             }
             showStats();
         }
         say(msg);
+    };
+
+    /** OK: початок атаки поточної зброї (пістолет витрачає патрон, без патронів автоматично ніж). */
+    const shoot = (): void => {
+        if (playerDead || attackT >= 0 || switchT >= 0) {
+            return;
+        }
+        if (wst.temp >= 0) {
+            say("Немає набоїв"); // зараз показана порожня зброя
+            playSfx("dryFire");
+            return;
+        }
+        const def = WEAPONS[wst.current];
+        if (!auto && def.needsAmmo) {
+            if (playerAmmo <= 0) {
+                autoKnifeIfEmpty(wst, true, 0, KNIFE_IDX);
+                say("Немає патронів: ніж");
+                playSfx("dryFire");
+                return;
+            }
+            playerAmmo--;
+            showStats();
+        }
+        console.log(`[v2] action attack weapon=${def.id} ammo=${playerAmmo}`);
+        attackT = 0;
+        attackHit = false;
+        playSfx(def.sfx);
+        if (def.flash) {
+            flash(flashNode, SHOOT.flashMs);
+        }
+    };
+
+    /** REV (dir -1) / FWD (dir 1): наступна зброя по колу; порожня показується на emptyShowS і веде далі повторним натисканням. */
+    const weaponStep = (dir: 1 | -1): void => {
+        if (playerDead || attackT >= 0) {
+            return;
+        }
+        const r = cycleWeapon(wst, dir, WEAPONS.length, weaponHasAmmo, Date.now() / 1000, WEAPON_VIEW.emptyShowS);
+        if (r === "empty") {
+            say("Немає набоїв");
+            playSfx("dryFire");
+        } else if (r === "switched") {
+            say(WEAPONS[wst.current].label);
+        }
+    };
+
+    /** Щокадру: закінчення показу порожньої зброї, автозаміна, хід атаки (урон у hitAtS), анімація заміни. */
+    const updateWeapon = (dtS: number): void => {
+        const nowS = Date.now() / 1000;
+        expireTemp(wst, nowS);
+        if (attackT < 0 && !playerDead) {
+            if (autoKnifeIfEmpty(wst, WEAPONS[wst.current].needsAmmo, playerAmmo, KNIFE_IDX)) {
+                say("Немає патронів: ніж");
+            } else if (pistolBackIfAmmo(wst, playerAmmo, PISTOL_IDX)) {
+                say(WEAPONS[PISTOL_IDX].label);
+            }
+        }
+        if (attackT >= 0) {
+            attackT += dtS;
+            const def = WEAPONS[shownW];
+            if (!attackHit && attackT >= def.hitAtS) {
+                attackHit = true;
+                weaponHit(shownW);
+            }
+            if (attackT >= attackLen(shownW)) {
+                attackT = -1;
+            }
+        }
+        const want = wst.temp >= 0 ? wst.temp : wst.current;
+        if (switchT < 0 && want !== shownW && attackT < 0) {
+            switchT = 0;
+        }
+        if (switchT >= 0) {
+            switchT += dtS;
+            if (switchT >= WEAPON_VIEW.switchS && shownW !== want) {
+                shownW = want;
+            }
+            if (switchT >= 2 * WEAPON_VIEW.switchS) {
+                switchT = -1;
+            }
+        }
+    };
+
+    // вузли кадрів зброї (по постеру на кадр, видимий один), кеш видимості й позиції
+    const weaponNodes: (DomNode | undefined)[][] = WEAPONS.map(w => new Array(10).fill(undefined) as (DomNode | undefined)[]);
+    let weaponKey = -1; // w * 100 + кадр показаного вузла
+    let weaponLastX = Number.NaN;
+    let weaponLastY = Number.NaN;
+    let bobPhase = 0;
+    const drawWeapon = (dtS: number): void => {
+        const wi = shownW;
+        const def = WEAPONS[wi];
+        const w = def.frameW * WEAPON_VIEW.scale;
+        const h = def.frameH * WEAPON_VIEW.scale;
+        let frame = def.idleFrame;
+        if (attackT >= 0) {
+            let tt = attackT;
+            for (const [f, dur] of def.attack) {
+                frame = f;
+                if (tt < dur) {
+                    break;
+                }
+                tt -= dur;
+            }
+        }
+        // зміна зброї: опускання вниз, потім піднімання; мертвий гравець: зброя опущена
+        let drop = 0;
+        if (playerDead) {
+            drop = 1;
+        } else if (switchT >= 0) {
+            const half = WEAPON_VIEW.switchS;
+            drop = switchT < half ? switchT / half : 1 - (switchT - half) / half;
+        }
+        const moving = !playerDead && (hold.moveForward || hold.moveBack) && !auto;
+        bobPhase += moving ? dtS * WEAPON_VIEW.bobSpeed : 0;
+        const bx = moving ? Math.sin(bobPhase) * WEAPON_VIEW.bobX : 0;
+        const by = moving ? Math.abs(Math.cos(bobPhase)) * WEAPON_VIEW.bobY : 0;
+        const key = wi * 100 + frame;
+        const show = drop < 1;
+        const node = weaponNodes[wi][frame];
+        if (weaponKey !== key || !show) {
+            if (weaponKey >= 0) {
+                const old = weaponNodes[Math.floor(weaponKey / 100)][weaponKey % 100];
+                if (old !== undefined && (weaponKey !== key || !show)) {
+                    setProp(old, "visible", false);
+                }
+            }
+            weaponKey = show ? key : -1;
+            if (show && node !== undefined) {
+                setProp(node, "visible", true);
+                weaponLastX = Number.NaN;
+            }
+        }
+        if (show && node !== undefined) {
+            const anchor = def.sightX !== undefined ? def.sightX * WEAPON_VIEW.scale : w / 2; // точка кадру під центром екрана (мушка чи центр)
+            const x = Math.round(SCREEN_WIDTH / 2 - anchor + WEAPON_VIEW.offsetX + bx);
+            const y = Math.round(WEAPON_VIEW.bottomY - h + drop * h + by);
+            if (x !== weaponLastX || y !== weaponLastY) {
+                weaponLastX = x;
+                weaponLastY = y;
+                setProp(node, "translation", [x, y]);
+            }
+        }
     };
 
     /** Двері «перед тобою»: найближчі в межах відстані й кута від погляду, звернені видимою стороною до гравця. */
@@ -846,6 +989,10 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             shoot();
         } else if (action === "openDoor") {
             openDoor();
+        } else if (action === "weaponPrev") {
+            weaponStep(-1);
+        } else if (action === "weaponNext") {
+            weaponStep(1);
         } else if (action === "toggleMusic") {
             toggleMusic();
         } else {
@@ -1396,6 +1543,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         const dt = Math.min(0.1, (now - lastFrame) / 1000);
         lastFrame = now;
         updateDoors(dt);
+        updateWeapon(dt);
         // Смерть гравця: камера плавно опускається до підлоги (DEATH_CAM), ручне керування заблоковане
         if (playerDead) {
             deathT += dt;
@@ -1693,6 +1841,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             setHud2(`POS ${camX.toFixed(2)} ${camZ.toFixed(2)}  YAW ${yd.toFixed(1)}  DOORS ${opened || "-"}  SPR ${spanRes.spriteCount}/${itemUsed.reduce((x, y) => x + y, 0)}  ENEMY ${enemyState.filter((e, a) => e.mode !== "dead" && actorActive[a] === 1).length} (+${spawnedTotal})  LOOT ${Object.entries(collected).map(([k, v]) => `${k} ${v}`).join(" ") || "-"} (${itemActive.reduce((a, b) => a + b, 0)} left)`);
         }
 
+        drawWeapon(dt);
         framesThisSec++;
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
@@ -1844,6 +1993,19 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                     )
                 )}
             </group>
+            {WEAPONS.map((wp, wi) =>
+                Array.from({ length: 10 }, (_f, fi2) => (
+                    <poster
+                        ref={(n: DomNode) => {
+                            weaponNodes[wi][fi2] = n;
+                        }}
+                        visible={false}
+                        width={Math.round(wp.frameW * WEAPON_VIEW.scale)}
+                        height={Math.round(wp.frameH * WEAPON_VIEW.scale)}
+                        uri={`${ARTS_BASE_URL}${WEAPON_BASE}${wp.id}_${fi2}.webp?v=${ASSET_VERSION}`}
+                    />
+                ))
+            )}
             <rectangle
                 ref={(n: DomNode) => {
                     flashNode = n;
@@ -1862,8 +2024,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 height={SCREEN_HEIGHT}
                 visible={false}
             />
-            <rectangle color="0xFFFFFFCC" width={24} height={2} translation={[CX - 12, CY - 1]} />
-            <rectangle color="0xFFFFFFCC" width={2} height={24} translation={[CX - 1, CY - 12]} />
+            {CROSSHAIR.enabled && <rectangle color="0xFFFFFFCC" width={24} height={2} translation={[CX - 12, CY - 1]} />}
+            {CROSSHAIR.enabled && <rectangle color="0xFFFFFFCC" width={2} height={24} translation={[CX - 1, CY - 12]} />}
             <label
                 color="0xFFFF55FF"
                 font="font:LargeSystemFont"

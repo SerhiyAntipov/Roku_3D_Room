@@ -32,7 +32,7 @@ export interface AutoAimConfig {
  * Повертає індекс цілі або -1. Спершу ворог під прицілом без допомоги (найближчий), інакше з допомогою: найменший кут, при рівності найближчий.
  * canSee(i): пряма видимість до цілі i (перевіряється лише для кандидатів).
  */
-export function pickTarget(targets: AimTarget[], camX: number, camZ: number, yaw: number, cfg: AutoAimConfig, canSee: (i: number) => boolean): number {
+export function pickTarget(targets: AimTarget[], camX: number, camZ: number, yaw: number, cfg: AutoAimConfig, canSee: (i: number) => boolean, maxRange = Infinity): number {
     const sy = Math.sin(yaw);
     const cy = Math.cos(yaw);
     let exact = -1;
@@ -49,7 +49,7 @@ export function pickTarget(targets: AimTarget[], camX: number, camZ: number, yaw
         const dz = t.z - camZ;
         const zs = dx * sy + dz * cy;
         const xs = dx * cy - dz * sy;
-        if (zs <= 0.1) {
+        if (zs <= 0.1 || zs > maxRange) {
             continue;
         }
         if (Math.abs(xs) <= t.half) {
