@@ -1270,6 +1270,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                     }
                 }
                 if (es.mode === "dead" && es.t > ENEMY_DEATH_FRAMES.length * ENEMY_DEATH_FRAME_S + 0.5) {
+                    es.t += dt; // час після смерті йде далі (для зникнення тіла); крок ШІ мертвому не потрібен
                     continue; // лежить, анімація закінчилась
                 }
                 const ox = es.x;
