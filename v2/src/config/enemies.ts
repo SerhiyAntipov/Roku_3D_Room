@@ -89,6 +89,16 @@ export const ENEMY_AI = {
     painS: 0.35
 };
 
+/**
+ * Що робити з тілом убитого ворога:
+ *  "leaveSpace": зникає, коли камера вийшла з простору (кімнати), де ворог загинув;
+ *  "timer": зникає через afterS секунд після падіння;
+ *  "never": лежить завжди.
+ * fadeS: тривалість розчинення (альфа 1 -> 0), с; 0 = зникає миттєво.
+ * minS: найраніше зникнення, с після смерті (діє для обох режимів): навіть якщо камера вже вийшла, тіло лежить не менше minS.
+ */
+export const ENEMY_CORPSE: { mode: "leaveSpace" | "timer" | "never"; afterS: number; minS: number; fadeS: number } = { mode: "leaveSpace", afterS: 20, minS: 5, fadeS: 1.5 };
+
 /** Гравець у бою. */
 export const PLAYER_STATS = {
     hp: 100,

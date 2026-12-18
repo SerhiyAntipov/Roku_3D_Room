@@ -3,7 +3,7 @@
 Запуск:
     python -I -X utf8 tools/gen_music.py [--out C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/audio/theme_bunker.wav] [--seed 7]
 
-Моно 22050 Гц 16 біт (WAV PCM, Roku грає без кодека). Темп 138, 32 такти ~ 56 с, кінець підхоплює початок (loop).
+Моно 44100 Гц; MP3 128 кбіт/с (Roku Audio стабільно стримить MP3; WAV 22 кГц по http лишався в стані startup) або WAV PCM. Темп 138, 32 такти ~ 56 с, кінець підхоплює початок (loop).
 Мелодії й акорди написані тут нотами (не копія жодного відомого твору).
 """
 import argparse
@@ -12,14 +12,14 @@ from pathlib import Path
 
 import numpy as np
 
-SR = 22050
+SR = 44100
 BPM = 138
 BEAT = 60.0 / BPM
 STEP = BEAT / 2  # вісімка
 BARS = 32
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--out", default="C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/audio/theme_bunker.wav")
+ap.add_argument("--out", default="C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/audio/theme_bunker.mp3", help=".mp3 (потрібен pip install lameenc) або .wav")
 ap.add_argument("--seed", type=int, default=7)
 a = ap.parse_args()
 rng = np.random.default_rng(a.seed)
@@ -204,9 +204,19 @@ pcm = (np.clip(buf, -1, 1) * 32767).astype(np.int16)
 
 out = Path(a.out)
 out.parent.mkdir(parents=True, exist_ok=True)
-with wave.open(str(out), "wb") as w:
-    w.setnchannels(1)
-    w.setsampwidth(2)
-    w.setframerate(SR)
-    w.writeframes(pcm.tobytes())
+if out.suffix.lower() == ".mp3":
+    import lameenc
+
+    enc = lameenc.Encoder()
+    enc.set_bit_rate(128)
+    enc.set_in_sample_rate(SR)
+    enc.set_channels(1)
+    enc.set_quality(2)
+    out.write_bytes(bytes(enc.encode(pcm.tobytes()) + enc.flush()))
+else:
+    with wave.open(str(out), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(pcm.tobytes())
 print(f"{out}: {len(pcm) / SR:.1f} с, {out.stat().st_size / 1e6:.2f} МБ, пік {np.max(np.abs(pcm)) / 32767:.2f}")

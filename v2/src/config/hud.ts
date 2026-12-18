@@ -21,5 +21,5 @@ export const STATUS_BAR = {
     }
 };
 
-/** Фонова музика (tools/gen_music.py): петля WAV на CDN. */
-export const MUSIC = { uri: "audio/theme_bunker.wav", enabledByDefault: true };
+/** Фонова музика (tools/gen_music.py --out ....wav, 22 кГц): WAV на CDN, грає SoundEffect з повтором. */
+export const MUSIC = { uri: "audio/theme_bunker.wav", volume: 40, enabledByDefault: true };

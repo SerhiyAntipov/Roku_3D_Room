@@ -51,7 +51,7 @@ import type { CompiledMap } from "../map/types";
 import { floorDecalRect } from "../map/decal";
 import { createEnemyState, hurtEnemy, lineOfSight, stepEnemy } from "../map/ai";
 import type { EnemyState } from "../map/ai";
-import { ENEMY_AI, ENEMY_DEATH_FRAMES, ENEMY_DEATH_FRAME_S, ENEMY_PAIN_FRAME, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
+import { ENEMY_AI, ENEMY_CORPSE, ENEMY_DEATH_FRAMES, ENEMY_DEATH_FRAME_S, ENEMY_PAIN_FRAME, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
 import { MUSIC, STATUS_BAR } from "../config/hud";
 import { SFX, SFX_BASE, SFX_FILES, SFX_HEARD_DIST } from "../config/sounds";
 import { AUTO_PICKUP_RANGE, ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
@@ -124,6 +124,9 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         actorHalf[a] = (ENEMY_TYPES[en.type]?.width ?? 0.8) / 2;
     });
     const enemyState: EnemyState[] = ENEMIES.map(en => createEnemyState(en.x, en.z, ENEMY_TYPES[en.type]?.hp ?? 3));
+    const corpseAlpha = new Float64Array(ENEMIES.length).fill(1); // прозорість тіла під час розчинення
+    const fadeAt = new Float64Array(ENEMIES.length).fill(-1); // час після смерті (es.t), коли почалось розчинення
+    const deathSpace = new Int16Array(ENEMIES.length).fill(-1); // простір, де ворог загинув (для зникнення тіла при виході камери)
     let playerHp: number = PLAYER_STATS.hp;
     let playerAmmo: number = PLAYER_STATS.ammo;
     let playerDead = false;
@@ -321,6 +324,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             actorX[a] = en.x;
             actorZ[a] = en.z;
             actorActive[a] = 1;
+            corpseAlpha[a] = 1;
+            fadeAt[a] = -1;
             setActorSpace(SPACES, a, spaceAt(SPACES, en.x, en.z));
         });
         dirty = true;
@@ -391,6 +396,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 const es = enemyState[best];
                 msg = "Влучив";
                 if (hurtEnemy(es, PLAYER_STATS.playerDamage)) {
+                    deathSpace[best] = spaceAt(SPACES, actorX[best], actorZ[best]);
                     msg = "Ворога знищено";
                     playSfx("enemyDeath", actorX[best], actorZ[best]);
                 } else {
@@ -543,8 +549,23 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
     };
 
+    /** Музика як SoundEffect (WAV): потоковий Audio застрягав на буферизації; петля по завершенні. */
+    let musicNode: DomNode | undefined;
+    const playMusic = (): void => {
+        if (musicNode !== undefined && musicOn()) {
+            setProp(musicNode, "control", "stop");
+            setProp(musicNode, "control", "play");
+        }
+    };
     const toggleMusic = (): void => {
         setMusicOn(!musicOn());
+        if (musicNode !== undefined) {
+            if (musicOn()) {
+                playMusic();
+            } else {
+                setProp(musicNode, "control", "stop");
+            }
+        }
         playSfx("menuToggle");
         say(musicOn() ? "Музика: увімкнена" : "Музика: вимкнена");
         console.log(`[v2] action toggleMusic on=${musicOn()}`);
@@ -908,6 +929,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     const enemyShadowShown: boolean[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOTS).fill(false));
     const enemyShadowVals: Int32Array[][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOTS }, () => new Int32Array(4).fill(NO_VAL)));
     const enemyFrameShown: number[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOTS).fill(-1)); // який кадр слота зараз показаний
+    const enemyOpa: Float64Array[][][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOTS }, () => Array.from({ length: NF }, () => new Float64Array(ENEMY_STRIPS).fill(1)))); // кеш прозорості смуг
+    const enemyShadowOpa: number[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOTS).fill(1));
     const enemyUsed: number[] = ENEMY_TYPE_KEYS.map(() => 0);
     const enemyUsedPrev: number[] = ENEMY_TYPE_KEYS.map(() => 0);
     // Демонстраційний цикл (етап 1): послідовність кадрів і тривалість, с; для кожного ворога зі зсувом у часі
@@ -1025,6 +1048,10 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                         enemyShadowShown[t][slot] = true;
                     }
                     putItem(sNode, enemyShadowVals[t][slot], 0, clipLo, Math.round(yF), clipHi - clipLo, Math.max(2, Math.round(yN - yF)));
+                    if (enemyShadowOpa[t][slot] !== corpseAlpha[a]) {
+                        setProp(sNode, "opacity", corpseAlpha[a]);
+                        enemyShadowOpa[t][slot] = corpseAlpha[a];
+                    }
                 } else if (enemyShadowShown[t][slot]) {
                     setProp(sNode, "visible", false);
                     enemyShadowShown[t][slot] = false;
@@ -1052,6 +1079,10 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                         enemyShown[t][slot][frame][k] = true;
                     }
                     putItem(node, enemyVals[t][slot][frame], k * 4, clipLo, top, clipHi - clipLo, hI);
+                    if (enemyOpa[t][slot][frame][k] !== corpseAlpha[a]) {
+                        setProp(node, "opacity", corpseAlpha[a]);
+                        enemyOpa[t][slot][frame][k] = corpseAlpha[a];
+                    }
                     visibleCount++;
                 } else if (enemyShown[t][slot][frame][k]) {
                     setProp(node, "visible", false);
@@ -1158,6 +1189,20 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             } };
             for (let a = 0; a < ENEMIES.length; a++) {
                 const es = enemyState[a];
+                if (es.mode === "dead" && actorActive[a] === 1) {
+                    if (fadeAt[a] < 0 && es.t >= ENEMY_CORPSE.minS && (ENEMY_CORPSE.mode === "leaveSpace" ? spaceAt(SPACES, camX, camZ) !== deathSpace[a] : ENEMY_CORPSE.mode === "timer" ? es.t > ENEMY_CORPSE.afterS : false)) {
+                        fadeAt[a] = es.t; // умова зникнення виконана: починаємо розчиняти
+                    }
+                    if (fadeAt[a] >= 0) {
+                        const k = ENEMY_CORPSE.fadeS > 0 ? (es.t - fadeAt[a]) / ENEMY_CORPSE.fadeS : 1;
+                        if (k >= 1) {
+                            actorActive[a] = 0; // розчинилось: тіло зникає зі сцени
+                        } else {
+                            corpseAlpha[a] = Math.round((1 - k) * 20) / 20;
+                        }
+                        dirty = true;
+                    }
+                }
                 if (es.mode === "dead" && es.t > ENEMY_DEATH_FRAMES.length * ENEMY_DEATH_FRAME_S + 0.5) {
                     continue; // лежить, анімація закінчилась
                 }
@@ -1516,11 +1561,24 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                     volume={50}
                 />
             ))}
-            <audio
-                content={<contentNode url={`${ARTS_BASE_URL}${MUSIC.uri}?v=${ASSET_VERSION}`} streamFormat="wav" />}
-                loop={true}
-                control={musicOn() ? "play" : "stop"}
-                onState={(st: string) => console.log(`[v2] audio state=${st}`)}
+            <soundEffect
+                ref={(n: DomNode) => {
+                    musicNode = n;
+                }}
+                uri={`${ARTS_BASE_URL}${MUSIC.uri}?v=${ASSET_VERSION}`}
+                volume={MUSIC.volume}
+                onLoadStatus={(st: string) => {
+                    console.log(`[v2] music loadStatus=${st}`);
+                    if (st === "ready") {
+                        playMusic();
+                    }
+                }}
+                onState={(st: string) => {
+                    console.log(`[v2] music state=${st}`);
+                    if (st === "finished") {
+                        playMusic(); // петля: SoundEffect не зациклюється сам
+                    }
+                }}
             />
             <poster uri={`${ARTS_BASE_URL}${STATUS_BAR.uri}?v=${ASSET_VERSION}`} width={STATUS_BAR.width} height={STATUS_BAR.height} translation={[0, SCREEN_HEIGHT - STATUS_BAR.height]} />
             {(
