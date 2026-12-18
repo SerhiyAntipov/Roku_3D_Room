@@ -49,7 +49,7 @@ import { buildFaceGeom, makeSpanResult, MAX_IV, spanVisible } from "../map/spans
 import { loadMap } from "../map/load";
 import type { CompiledMap } from "../map/types";
 import { floorDecalRect } from "../map/decal";
-import { ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
+import { ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
 import { ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
 
@@ -696,7 +696,12 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     const enemyUsed: number[] = ENEMY_TYPE_KEYS.map(() => 0);
     const enemyUsedPrev: number[] = ENEMY_TYPE_KEYS.map(() => 0);
     // Демонстраційний цикл (етап 1): послідовність кадрів і тривалість, с; для кожного ворога зі зсувом у часі
-    const DEMO: [number, number][] = [[0, 1.0], [1, 0.25], [2, 0.25], [1, 0.25], [2, 0.25], [3, 0.6], [4, 0.15], [3, 0.3], [0, 0.8], [5, 0.3], [6, 0.2], [7, 0.2], [8, 0.2], [9, 2.0]];
+    const fi = (n: (typeof ENEMY_FRAMES)[number]): number => enemyFrameIndex(n);
+    const DEMO: [number, number][] = [
+        ...ENEMY_WALK_FRAMES.map((f): [number, number] => [f, 0.09]),
+        ...ENEMY_WALK_FRAMES.map((f): [number, number] => [f, 0.09]),
+        ...(["shoot1", "shoot2", "shoot3", "shoot4", "shoot5", "shoot6", "shoot7", "shoot8", "shoot9"] as const).map((n): [number, number] => [fi(n), n === "shoot2" || n === "shoot5" ? 0.12 : 0.15])
+    ];
     const DEMO_TOTAL = DEMO.reduce((a, d) => a + d[1], 0);
     const demoFrame = (nowMs: number, a: number): number => {
         let t = ((nowMs / 1000 + a * 1.7) % DEMO_TOTAL + DEMO_TOTAL) % DEMO_TOTAL;
@@ -742,8 +747,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             const finfo = ENEMY_FRAME_INFO[frame];
             const wPx = (FOV * ty.width * (finfo.canvasW / 128)) / zs; // масштаб однаковий для всіх кадрів: 128 px полотна = ty.width
             const hPx = (FOV * ty.height * (finfo.canvasH / 256)) / zs;
-            const walking = frame === 1 || frame === 2;
-            const bobW = walking ? 0.03 * Math.abs(Math.sin(nowMs / 130 + a)) : 0;
+            const bobW = 0; // у кадрах ходьби власне погойдування намальоване
             const yFloor = CY + (FOV * CAM_H) / zs - (bobW * FOV) / zs;
             const decal = finfo.decal;
             // лежачий труп: декаль на підлозі з перспективою (ширина 1/z, глибина 1/z²), стоячі кадри: білборд
