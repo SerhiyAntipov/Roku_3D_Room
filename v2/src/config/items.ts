@@ -12,17 +12,21 @@ export interface ItemType {
     lift: number;
     bobAmp: number;
     bobPeriodS: number;
+    /** true: підбирається сам, коли камера проходить ближче AUTO_PICKUP_RANGE; false: лише кнопкою Replay. */
+    autoPickup: boolean;
 }
 
 export const ITEM_TYPES: Record<string, ItemType> = {
-    coin: { label: "монета", width: 0.42, height: 0.42, lift: 0.04, bobAmp: 0.05, bobPeriodS: 2.2 },
-    ammo: { label: "патрони", width: 0.5, height: 0.5, lift: 0, bobAmp: 0, bobPeriodS: 1 },
-    medkit: { label: "аптечка", width: 0.5, height: 0.5, lift: 0, bobAmp: 0, bobPeriodS: 1 },
-    gem: { label: "кристал", width: 0.42, height: 0.42, lift: 0.06, bobAmp: 0.06, bobPeriodS: 1.8 }
+    coin: { label: "монета", width: 0.42, height: 0.42, lift: 0.04, bobAmp: 0.05, bobPeriodS: 2.2, autoPickup: true },
+    ammo: { label: "патрони", width: 0.5, height: 0.5, lift: 0, bobAmp: 0, bobPeriodS: 1, autoPickup: true },
+    medkit: { label: "аптечка", width: 0.5, height: 0.5, lift: 0, bobAmp: 0, bobPeriodS: 1, autoPickup: true },
+    gem: { label: "кристал", width: 0.42, height: 0.42, lift: 0.06, bobAmp: 0.06, bobPeriodS: 1.8, autoPickup: true }
 };
 
 export const KNOWN_ITEMS = Object.keys(ITEM_TYPES);
 
+/** Радіус автопідбору (комірки) від камери до центра предмета. */
+export const AUTO_PICKUP_RANGE = 0.6;
 export const ITEM_STRIPS = 4; // смуг на спрайт
 export const ITEM_SLOTS_PER_TYPE = 4; // скільки призів одного типу можна показати одночасно
 export const ITEM_MAX_DIST = 30; // далі цієї відстані призи не показуються

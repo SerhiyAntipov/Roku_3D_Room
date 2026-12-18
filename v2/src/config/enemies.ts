@@ -43,3 +43,45 @@ export interface EnemyFrameInfo {
 export const ENEMY_FRAME_INFO: EnemyFrameInfo[] = ENEMY_FRAMES.map(() => {
     return { canvasW: 128, canvasH: 256, decal: false };
 });
+
+/** Анімація стрільби: кадр і тривалість, с. Постріли (спалах) у shoot2 і shoot5. */
+export const ENEMY_SHOOT_TIMELINE: { frame: (typeof ENEMY_FRAMES)[number]; dur: number }[] = (["shoot1", "shoot2", "shoot3", "shoot4", "shoot5", "shoot6", "shoot7", "shoot8", "shoot9"] as const).map(frame => ({ frame, dur: frame === "shoot2" || frame === "shoot5" ? 0.12 : 0.15 }));
+export const ENEMY_WALK_FRAME_S = 0.09; // тривалість кадру ходьби
+/** Кадр спокою: стоїть із опущеною зброєю (остання кадр анімації стрільби, окремого кадру спокою в аркушах немає). */
+export const ENEMY_STAND_FRAME = "shoot9" as const;
+
+const shotTimes: number[] = [];
+let tAcc = 0;
+for (const s of ENEMY_SHOOT_TIMELINE) {
+    if (s.frame === "shoot2" || s.frame === "shoot5") {
+        shotTimes.push(tAcc);
+    }
+    tAcc += s.dur;
+}
+
+/** Поведінка ворога (map/ai.ts): відстані в клітинках, час у секундах. Урон: гравець має PLAYER_STATS.hp. */
+export const ENEMY_AI = {
+    sightRange: 14,
+    attackRange: 7,
+    speed: 1.6,
+    radius: 0.3,
+    reactionS: 0.5,
+    attackDurS: tAcc,
+    shotTimesS: shotTimes,
+    cooldownS: 0.8,
+    damage: 8,
+    hitBase: 0.9,
+    hitFalloff: 0.08,
+    hitMin: 0.15,
+    pathEveryS: 0.5
+};
+
+/** Гравець у бою. */
+export const PLAYER_STATS = {
+    hp: 100,
+    ammo: 24,
+    ammoPerPickup: 12, // скільки патронів дає приз «ammo»
+    healPerMedkit: 30,
+    playerDamage: 1, // урон по ворогу за влучання (hp ворога в ENEMY_TYPES)
+    hitHalfWidthFactor: 0.3 // півширина влучання від ширини ворога
+};

@@ -44,13 +44,15 @@ import type { ZoneTint } from "../config/environment";
 import { TOUR_LOOK_AMP_DEG, TOUR_LOOK_PERIOD_S, TOUR_SPEED_CELLS_PER_S, TOURS } from "../config/tour";
 import { buildTour } from "../map/tour";
 import { spanVisibleSpaces } from "../map/portals";
-import { buildSpaces, spaceAt } from "../map/spaces";
+import { buildSpaces, setActorSpace, spaceAt } from "../map/spaces";
 import { buildFaceGeom, makeSpanResult, MAX_IV, spanVisible } from "../map/spans";
 import { loadMap } from "../map/load";
 import type { CompiledMap } from "../map/types";
 import { floorDecalRect } from "../map/decal";
-import { ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
-import { ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
+import { createEnemyState, lineOfSight, stepEnemy } from "../map/ai";
+import type { EnemyState } from "../map/ai";
+import { ENEMY_AI, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
+import { AUTO_PICKUP_RANGE, ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
 
 const CorridorDescriptor: AnchorNodeDescriptor = {
@@ -119,6 +121,10 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         actorZ[a] = en.z;
         actorHalf[a] = (ENEMY_TYPES[en.type]?.width ?? 0.8) / 2;
     });
+    const enemyState: EnemyState[] = ENEMIES.map(en => createEnemyState(en.x, en.z, ENEMY_TYPES[en.type]?.hp ?? 3));
+    let playerHp: number = PLAYER_STATS.hp;
+    let playerAmmo: number = PLAYER_STATS.ammo;
+    let playerDead = false;
     const spanRes = makeSpanResult(GEOM.count, ITEMS.length + ENEMIES.length);
     const SPACES = buildSpaces(LEVEL, MAP.origin, GEOM);
     // зони з власним кольором: простір за точкою з конфігу
@@ -243,6 +249,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     const [actionMsg, setActionMsg] = createSignal("");
     let msgToken = 0;
     let flashNode: DomNode | undefined;
+    let hurtNode: DomNode | undefined;
+    const [stats, setStats] = createSignal("");
 
     const say = (text: string): void => {
         const token = ++msgToken;
@@ -254,17 +262,104 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }, ACTION_MESSAGE_MS);
     };
 
-    const shoot = (): void => {
-        console.log("[v2] action shoot");
-        say("Постріл");
-        if (flashNode !== undefined) {
-            setProp(flashNode, "visible", true);
-            setTimeout(() => {
-                if (flashNode !== undefined) {
-                    setProp(flashNode, "visible", false);
-                }
-            }, SHOOT.flashMs);
+    const showStats = (): void => {
+        setStats(`HP ${Math.max(0, Math.round(playerHp))}   Патрони ${playerAmmo}   Вороги ${enemyState.filter(e => e.mode !== "dead").length}/${ENEMIES.length}`);
+    };
+    showStats();
+    const flash = (node: DomNode | undefined, ms: number): void => {
+        if (node !== undefined) {
+            setProp(node, "visible", true);
+            setTimeout(() => setProp(node, "visible", false), ms);
         }
+    };
+    const resetWorld = (): void => {
+        playerHp = PLAYER_STATS.hp;
+        playerAmmo = PLAYER_STATS.ammo;
+        playerDead = false;
+        pX = START.x;
+        pZ = START.z;
+        pYaw = START.yawDeg * DEG;
+        ENEMIES.forEach((en, a) => {
+            enemyState[a] = createEnemyState(en.x, en.z, ENEMY_TYPES[en.type]?.hp ?? 3);
+            actorX[a] = en.x;
+            actorZ[a] = en.z;
+            actorActive[a] = 1;
+            setActorSpace(SPACES, a, spaceAt(SPACES, en.x, en.z));
+        });
+        dirty = true;
+        showStats();
+        say("Заново");
+    };
+    const onPlayerHit = (damage: number): void => {
+        if (playerDead) {
+            return;
+        }
+        playerHp -= damage;
+        flash(hurtNode, 120);
+        console.log(`[v2] combat playerHit damage=${damage} hp=${playerHp}`);
+        if (playerHp <= 0) {
+            playerDead = true;
+            say("Ти загинув");
+            console.log("[v2] combat playerDead");
+            setTimeout(resetWorld, 2000);
+        }
+        showStats();
+    };
+
+    /** Постріл гравця: нічого не робить без патронів; влучає у найближчого ворога під прицілом (центр екрана) з прямою видимістю. */
+    const shoot = (): void => {
+        if (playerDead) {
+            return;
+        }
+        if (!auto && playerAmmo <= 0) {
+            say("Немає патронів");
+            return;
+        }
+        if (!auto) {
+            playerAmmo--;
+        }
+        console.log(`[v2] action shoot ammo=${playerAmmo}`);
+        flash(flashNode, SHOOT.flashMs);
+        let msg = "Постріл";
+        if (!auto) {
+            const sy = Math.sin(curYaw);
+            const cyw = Math.cos(curYaw);
+            let best = -1;
+            let bestZ = Infinity;
+            for (let a = 0; a < ENEMIES.length; a++) {
+                if (enemyState[a].mode === "dead") {
+                    continue;
+                }
+                const dx = actorX[a] - curX;
+                const dz = actorZ[a] - curZ;
+                const zs = dx * sy + dz * cyw;
+                const xs = dx * cyw - dz * sy;
+                const half = (ENEMY_TYPES[ENEMIES[a].type]?.width ?? 0.8) * PLAYER_STATS.hitHalfWidthFactor;
+                if (zs > 0.1 && zs < bestZ && Math.abs(xs) <= half && lineOfSight(LEVEL, MAP.origin, curX, curZ, actorX[a], actorZ[a], isDoorOpenAt)) {
+                    best = a;
+                    bestZ = zs;
+                }
+            }
+            if (best >= 0) {
+                const es = enemyState[best];
+                es.hp -= PLAYER_STATS.playerDamage;
+                es.alerted = true;
+                if (es.mode === "idle") {
+                    es.mode = "chase";
+                    es.t = 0;
+                }
+                msg = "Влучив";
+                if (es.hp <= 0) {
+                    es.mode = "dead";
+                    actorActive[best] = 0;
+                    msg = "Ворога знищено";
+                }
+                console.log(`[v2] combat hit enemy=${best} hp=${es.hp} dist=${bestZ.toFixed(2)}`);
+                dirty = true;
+            }
+            showStats();
+        }
+        say(msg);
     };
 
     /** Двері «перед тобою»: найближчі в межах відстані й кута від погляду, звернені видимою стороною до гравця. */
@@ -305,6 +400,23 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     };
 
     /** Підбір призу/бонусу поруч. Призів у картах ще немає, тому завжди false; тут буде пошук у радіусі INTERACTION.pickupRangeCells. */
+    /** Підбирає предмет i: лічильник, ефект (патрони, здоров'я), повідомлення. */
+    const collectItem = (i: number, how: string, dist: number): void => {
+        itemActive[i] = 0;
+        const type = ITEMS[i].type;
+        collected[type] = (collected[type] ?? 0) + 1;
+        dirty = true;
+        console.log(`[v2] action pickUp(${how}) item=${i} type=${type} dist=${dist.toFixed(2)} total=${collected[type]}`);
+        if (type === "ammo") {
+            playerAmmo += PLAYER_STATS.ammoPerPickup;
+        } else if (type === "medkit") {
+            playerHp = Math.min(PLAYER_STATS.hp, playerHp + PLAYER_STATS.healPerMedkit);
+        }
+        showStats();
+        say(`Підібрано: ${ITEM_TYPES[type]?.label ?? type} (${collected[type]})`);
+    };
+
+    /** Підбір кнопкою: найближчий предмет у радіусі INTERACTION.pickupRangeCells. */
     const pickUp = (): boolean => {
         let best = -1;
         let bestD = INTERACTION.pickupRangeCells * CORRIDOR_SCALE;
@@ -321,13 +433,24 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         if (best < 0) {
             return false;
         }
-        itemActive[best] = 0;
-        const type = ITEMS[best].type;
-        collected[type] = (collected[type] ?? 0) + 1;
-        dirty = true;
-        console.log(`[v2] action pickUp item=${best} type=${type} dist=${bestD.toFixed(2)} total=${collected[type]}`);
-        say(`Підібрано: ${ITEM_TYPES[type]?.label ?? type} (${collected[type]})`);
+        collectItem(best, "button", bestD);
         return true;
+    };
+
+    /** Автопідбір: предмети з autoPickup, до яких камера підійшла ближче AUTO_PICKUP_RANGE. Аптечка при повному здоров'ї лишається. */
+    const autoPickUp = (): void => {
+        const r2 = AUTO_PICKUP_RANGE * AUTO_PICKUP_RANGE;
+        for (let i = 0; i < ITEMS.length; i++) {
+            if (itemActive[i] === 0 || ITEM_TYPES[ITEMS[i].type]?.autoPickup !== true) {
+                continue;
+            }
+            const dx = ITEMS[i].x - curX;
+            const dz = ITEMS[i].z - curZ;
+            if (dx * dx + dz * dz > r2 || (ITEMS[i].type === "medkit" && playerHp >= PLAYER_STATS.hp)) {
+                continue;
+            }
+            collectItem(i, "auto", Math.sqrt(dx * dx + dz * dz));
+        }
     };
 
     /** Replay: двері перед тобою, інакше приз поруч. */
@@ -713,6 +836,29 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
         return 0;
     };
+    const STAND_IDX = enemyFrameIndex(ENEMY_STAND_FRAME);
+    const SHOOT_SEQ = ENEMY_SHOOT_TIMELINE.map(x => ({ idx: enemyFrameIndex(x.frame), dur: x.dur }));
+    /** Кадр ворога: у ручному режимі за станом ШІ, в автотурі демонстраційний цикл (для порівнянних замірів). */
+    const enemyFrameOf = (nowMs: number, a: number): number => {
+        if (auto) {
+            return demoFrame(nowMs, a);
+        }
+        const es = enemyState[a];
+        if (es.mode === "attack") {
+            let tt = es.t;
+            for (const sq of SHOOT_SEQ) {
+                if (tt < sq.dur) {
+                    return sq.idx;
+                }
+                tt -= sq.dur;
+            }
+            return STAND_IDX;
+        }
+        if (es.mode === "chase" && es.moving) {
+            return ENEMY_WALK_FRAMES[Math.floor(es.walkT / ENEMY_WALK_FRAME_S) % ENEMY_WALK_FRAMES.length];
+        }
+        return STAND_IDX;
+    };
     const hideEnemyFrame = (t: number, slot: number, f: number): void => {
         for (let k = 0; k < ENEMY_STRIPS; k++) {
             const nd = enemyNodes[t][slot][f][k];
@@ -742,7 +888,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 continue;
             }
             const slot = enemyUsed[t]++;
-            const frame = demoFrame(nowMs, a);
+            const frame = enemyFrameOf(nowMs, a);
             const sxc = CX + ((dx * cyv - dz * syv) / zs) * FOV;
             const finfo = ENEMY_FRAME_INFO[frame];
             const wPx = (FOV * ty.width * (finfo.canvasW / 128)) / zs; // масштаб однаковий для всіх кадрів: 128 px полотна = ty.width
@@ -892,6 +1038,36 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         curX = camX;
         curZ = camZ;
         curYaw = yaw;
+        if (!auto && !playerDead) {
+            autoPickUp();
+            const ctx = { level: LEVEL, origin: MAP.origin, playerX: camX, playerZ: camZ, isDoorOpen: isDoorOpenAt, rand: Math.random, onPlayerHit, openDoor: (col: number, row: number): void => {
+                const di = DOOR_CELLS.findIndex(d => d.col === col && d.row === row);
+                if (di >= 0 && !doorCellOpen[di]) {
+                    doorCellOpen[di] = true;
+                    dirty = true;
+                }
+            } };
+            for (let a = 0; a < ENEMIES.length; a++) {
+                const es = enemyState[a];
+                if (es.mode === "dead") {
+                    continue;
+                }
+                const ox = es.x;
+                const oz = es.z;
+                stepEnemy(es, ctx, ENEMY_AI, dt);
+                if (es.x !== ox || es.z !== oz) {
+                    actorX[a] = es.x;
+                    actorZ[a] = es.z;
+                    const sp = spaceAt(SPACES, es.x, es.z);
+                    if (sp >= 0) {
+                        setActorSpace(SPACES, a, sp);
+                    }
+                }
+                if (es.alerted) {
+                    dirty = true; // ворог рухається або анімується: перемальовуємо кожен кадр
+                }
+            }
+        }
         const cy = Math.cos(yaw);
         const sy = Math.sin(yaw);
 
@@ -913,7 +1089,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         const spanOpts = { cx: CX, fov: FOV, width: SCREEN_WIDTH, near: NEAR_PLANE, maxDist: VIS_MAX_DIST, minPx: 1, hidden: doorOpen, itemHalf, itemActive, actorX, actorZ, actorHalf, actorActive };
         const camSpace = spaceAt(SPACES, camX, camZ);
         for (let a = 0; a < ENEMIES.length; a++) {
-            const fi = ENEMY_FRAME_INFO[demoFrame(now, a)];
+            const fi = ENEMY_FRAME_INFO[enemyFrameOf(now, a)];
             actorHalf[a] = (fi.decal ? ENEMY_DECAL.width : (ENEMY_TYPES[ENEMIES[a].type]?.width ?? 0.8) * (fi.canvasW / 128)) / 2;
         }
         // тон підлоги й стелі за зоною камери (змінюється лише при переході в іншу зону)
@@ -1194,6 +1370,15 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 height={SCREEN_HEIGHT}
                 visible={false}
             />
+            <rectangle
+                ref={(n: DomNode) => {
+                    hurtNode = n;
+                }}
+                color="0xFF000077"
+                width={SCREEN_WIDTH}
+                height={SCREEN_HEIGHT}
+                visible={false}
+            />
             <rectangle color="0xFFFFFFCC" width={24} height={2} translation={[CX - 12, CY - 1]} />
             <rectangle color="0xFFFFFFCC" width={2} height={24} translation={[CX - 1, CY - 12]} />
             <label
@@ -1205,6 +1390,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 width={SCREEN_WIDTH}
                 height={60}
             />
+            <label color="0xFF66FF66" font="font:LargeSystemFont" text={stats()} translation={[40, SCREEN_HEIGHT - 70]} width={1200} height={50} />
             <label color="0xFFFFFFFF" font="font:MediumSystemFont" text={hud()} translation={[40, 30]} width={1250} height={50} />
             <label color="0xFFFFEE88" font="font:SmallSystemFont" text={hud2()} translation={[40, 66]} width={1250} height={40} />
         </group>
