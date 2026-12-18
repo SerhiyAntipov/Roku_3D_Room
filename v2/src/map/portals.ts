@@ -7,6 +7,7 @@ import type { FaceGeom, SpanOptions, SpanResult } from "./spans";
 import { MAX_IV } from "./spans";
 
 const MAX_DEPTH = 8;
+const PORTAL_NEAR = 1e-5;
 const COV_MAX = 256;
 const cov = new Float64Array(COV_MAX * 2);
 const covTmp = new Float64Array(COV_MAX * 2);
@@ -34,7 +35,7 @@ let pLo = 0;
 let pHi = 0;
 
 /** Проєкція відрізка (ax, az)-(bx, bz) на екран; true, якщо є видима ширина. Результат у pLo, pHi. */
-function project(ax: number, az: number, bx: number, bz: number, camX: number, camZ: number, cy: number, sy: number, o: SpanOptions): boolean {
+function project(ax: number, az: number, bx: number, bz: number, camX: number, camZ: number, cy: number, sy: number, o: SpanOptions, near: number): boolean {
     const dax = ax - camX;
     const daz = az - camZ;
     const dbx = bx - camX;
@@ -43,17 +44,17 @@ function project(ax: number, az: number, bx: number, bz: number, camX: number, c
     let za = dax * sy + daz * cy;
     let xb = dbx * cy - dbz * sy;
     let zb = dbx * sy + dbz * cy;
-    if (za < o.near && zb < o.near) {
+    if (za < near && zb < near) {
         return false;
     }
-    if (za < o.near) {
-        const t = (o.near - za) / (zb - za);
+    if (za < near) {
+        const t = (near - za) / (zb - za);
         xa += (xb - xa) * t;
-        za = o.near;
-    } else if (zb < o.near) {
-        const t = (o.near - zb) / (za - zb);
+        za = near;
+    } else if (zb < near) {
+        const t = (near - zb) / (za - zb);
         xb = xb + (xa - xb) * t;
-        zb = o.near;
+        zb = near;
     }
     const sa = o.cx + (xa / za) * o.fov;
     const sb = o.cx + (xb / zb) * o.fov;
@@ -202,7 +203,7 @@ export function spanVisibleSpaces(g: FaceGeom, sp: Spaces, camSpace: number, cam
             if (d2 > maxD2 || (o.hidden !== undefined && o.hidden(f))) {
                 continue;
             }
-            if (!project(g.ax[f], g.az[f], g.bx[f], g.bz[f], camX, camZ, cy, sy, o) || pHi <= wa || pLo >= wb) {
+            if (!project(g.ax[f], g.az[f], g.bx[f], g.bz[f], camX, camZ, cy, sy, o, o.near) || pHi <= wa || pLo >= wb) {
                 continue;
             }
             const i = base + n++;
@@ -218,8 +219,20 @@ export function spanVisibleSpaces(g: FaceGeom, sp: Spaces, camSpace: number, cam
                 if (p.to === from) {
                     continue;
                 }
-                if (!project(p.ax, p.az, p.bx, p.bz, camX, camZ, cy, sy, o) || pHi <= wa || pLo >= wb) {
-                    continue;
+                // портал відсікаємо майже нульовою відстанню, не площиною near: біля самого проходу вікно має бути весь екран, інакше
+                // на 2-3 кадри при вході в простір зникає сусідній простір (моргання)
+                if (!project(p.ax, p.az, p.bx, p.bz, camX, camZ, cy, sy, o, PORTAL_NEAR) || pHi <= wa || pLo >= wb) {
+                    const ex = p.bx - p.ax;
+                    const ez = p.bz - p.az;
+                    const t = Math.min(1, Math.max(0, ((camX - p.ax) * ex + (camZ - p.az) * ez) / (ex * ex + ez * ez)));
+                    const qx = camX - (p.ax + ex * t);
+                    const qz = camZ - (p.az + ez * t);
+                    if (qx * qx + qz * qz > 1e-6) {
+                        continue;
+                    }
+                    pLo = wa; // камера практично на самій межі порталу: вікно весь екран
+
+                    pHi = wb;
                 }
                 const dx = camX - p.mx;
                 const dz = camZ - p.mz;

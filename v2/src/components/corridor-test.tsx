@@ -40,6 +40,8 @@ import {
 import { ACTION_MESSAGE_MS, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
 import type { HoldAction, PressAction } from "../config/controls";
 import { moveWithCollision } from "../map/collision";
+import { TOUR_LOOK_AMP_DEG, TOUR_LOOK_PERIOD_S, TOUR_SPEED_CELLS_PER_S, TOURS } from "../config/tour";
+import { buildTour } from "../map/tour";
 import { spanVisibleSpaces } from "../map/portals";
 import { buildSpaces, spaceAt } from "../map/spaces";
 import { buildFaceGeom, makeSpanResult, MAX_IV, spanVisible } from "../map/spans";
@@ -155,6 +157,37 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     const isDoorOpenAt = (col: number, row: number): boolean => DOOR_CELLS.some((d, i) => doorCellOpen[i] && d.col === col && d.row === row);
     let dirty = true; // потрібно перемалювати, навіть якщо камера не рухалась (зміна дверей)
     let auto = CORRIDOR_AUTO_CAMERA_DEFAULT;
+    // Авто-тур по карті (детермінований, див. map/tour.ts): камера їде по ламаній із постійною швидкістю, двері на шляху відкриті
+    const tourPoints = TOURS[MAP.name] as [number, number][] | undefined;
+    const tour = tourPoints !== undefined ? buildTour(tourPoints) : undefined;
+    let tourT0 = Date.now();
+    let tourLap = 0;
+    const lapFps: number[] = [];
+    const lapNodes: number[] = [];
+    const lapCast: number[] = [];
+    const startTour = (): void => {
+        tourT0 = Date.now();
+        tourLap = 0;
+        lapFps.length = 0;
+        lapNodes.length = 0;
+        lapCast.length = 0;
+        if (tour !== undefined) {
+            // двері, що лежать на шляху (не далі 0.7 від осі), відкриваємо на весь тур
+            for (let i = 0; i < DOOR_CELLS.length; i++) {
+                const d = DOOR_CELLS[i];
+                const dx = MAP.origin.x + d.col + 0.5;
+                const dz = MAP.origin.z + (LEVEL.rows - 1 - d.row) + 0.5;
+                for (let sd = 0; sd < tour.total; sd += 0.25) {
+                    const p = tour.poseAt(sd);
+                    if (Math.hypot(p.x - dx, p.z - dz) <= 0.7) {
+                        doorCellOpen[i] = true;
+                        break;
+                    }
+                }
+            }
+            dirty = true;
+        }
+    };
     let pX = START.x; // ручна поза гравця: старт із карти
     let pZ = START.z;
     let pYaw = START.yawDeg * DEG;
@@ -223,6 +256,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         const id = DOORS[best].id;
         doorCellOpen[id] = !doorCellOpen[id];
         dirty = true;
+        traceFrames = 10;
         console.log(`[v2] action openDoor door=${id} open=${doorCellOpen[id]} dist=${bestDist.toFixed(2)}`);
         say(doorCellOpen[id] ? "Двері відкрито" : "Двері зачинено");
         return true;
@@ -240,7 +274,9 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
 
     const toggleCamera = (): void => {
         auto = !auto;
-        if (!auto) {
+        if (auto) {
+            startTour();
+        } else {
             pX = curX;
             pZ = curZ;
             pYaw = curYaw;
@@ -404,11 +440,19 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
     };
 
+    // Вимір стрибка кадру (для відкриття дверей): найдовша робота кадру й найбільший проміжок між кадрами за секунду;
+    // після відкриття дверей перші кадри логуються окремо
+    let maxWork = 0;
+    let maxGap = 0;
+    let prevStart = 0;
+    let traceFrames = 0;
     const frame = (): void => {
         if (!running || !ready()) {
             return;
         }
         const now = Date.now();
+        const gapMs = prevStart === 0 ? 0 : now - prevStart;
+        prevStart = now;
         const t = (now - t0) / 1000;
 
         const dt = Math.min(0.1, (now - lastFrame) / 1000);
@@ -417,8 +461,27 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         let camX: number;
         let camZ: number;
         let yaw: number;
-        if (auto) {
-            // Камера їде сама: вперед-назад, хитається по X, поворот yaw
+        if (auto && tour !== undefined) {
+            // Тур по карті: поза залежить лише від часу від початку туру (детерміновано, не від частоти кадрів)
+            const secs = (now - tourT0) / 1000;
+            const sPath = secs * TOUR_SPEED_CELLS_PER_S;
+            const p = tour.poseAt(sPath);
+            camX = p.x;
+            camZ = p.z;
+            yaw = p.yaw + (TOUR_LOOK_AMP_DEG * DEG) * Math.sin((2 * Math.PI * secs) / TOUR_LOOK_PERIOD_S);
+            const lap = Math.floor(sPath / tour.total);
+            if (lap !== tourLap) {
+                if (lapFps.length > 0) {
+                    const avg = (a: number[]): number => a.reduce((x, y) => x + y, 0) / a.length;
+                    console.log(`[v2] tourLap=${tourLap} secs=${lapFps.length} fpsAvg=${avg(lapFps).toFixed(1)} fpsMin=${Math.min(...lapFps)} fpsMax=${Math.max(...lapFps)} nodesAvg=${avg(lapNodes).toFixed(0)} nodesMax=${Math.max(...lapNodes)} castAvg=${avg(lapCast).toFixed(0)}`);
+                }
+                lapFps.length = 0;
+                lapNodes.length = 0;
+                lapCast.length = 0;
+                tourLap = lap;
+            }
+        } else if (auto) {
+            // Камера їде сама (старий режим для коридору): вперед-назад, хитається по X, поворот yaw
             const zMid = (CORRIDOR_CAM_Z_MAX + CORRIDOR_CAM_Z_MIN) / 2;
             const zAmp = (CORRIDOR_CAM_Z_MAX - CORRIDOR_CAM_Z_MIN) / 2;
             camZ = zMid + zAmp * Math.sin((2 * Math.PI * t) / CORRIDOR_CAM_Z_PERIOD_S - Math.PI / 2);
@@ -568,11 +631,25 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
             setHud(`${auto ? "АВТО" : "РУЧНЕ"} (Play: авто/ручне, OK: постріл, Replay: двері/призи)  FPS ${framesThisSec}  x ${camX.toFixed(1)} z ${camZ.toFixed(1)}  yaw ${(yaw / DEG).toFixed(0)}  вузлів ${visibleCount}  комірок за рівнями(${LEVEL_STRIPS.join("/")}) ${lv}  карта ${MAP.name}: ${props.source}`);
-            console.log(`[v2] fps=${framesThisSec} setMs=${tSet} castMs=${tCast} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
+            console.log(`[v2] fps=${framesThisSec} setMs=${tSet} castMs=${tCast} maxWork=${maxWork} maxGap=${maxGap} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
+            if (auto && tour !== undefined) {
+                lapFps.push(framesThisSec);
+                lapNodes.push(visibleCount);
+                lapCast.push(tCast);
+            }
             framesThisSec = 0;
             tSet = 0;
             tCast = 0;
+            maxWork = 0;
+            maxGap = 0;
             secStart = now;
+        }
+        const workMs = Date.now() - now;
+        maxWork = Math.max(maxWork, workMs);
+        maxGap = Math.max(maxGap, gapMs);
+        if (traceFrames > 0) {
+            traceFrames--;
+            console.log(`[v2] doorTrace work=${workMs}ms gap=${gapMs}ms visibleNodes=${visibleCount} faces=${spanRes.count} idle=${idle}`);
         }
         setTimeout(frame, FRAME_INTERVAL_MS);
     };
