@@ -34,6 +34,9 @@ export const DOUBLE_TAP_BINDINGS: { key: string; action: PressAction; maxInterva
 ];
 
 /** Параметри руху гравця (комірки множаться на масштаб коридору). */
+/** Смерть гравця: камера опускається до підлоги: на dropFraction висоти камери за seconds секунд (плавно). */
+export const DEATH_CAM = { dropFraction: 0.85, seconds: 0.9 };
+
 export const PLAYER = {
     moveSpeedCellsPerS: 2.5, // вперед / назад
     turnDegPerS: 100, // поворот
@@ -58,6 +61,15 @@ export const AUTO_DOORS = {
 
 /** Анімація дверей: панель зсувається вбік у стіну за durationS; двері прохідні (колізії, видимість ШІ), коли зсунуті не менше passPos. */
 export const DOOR_ANIM = { durationS: 0.7, passPos: 0.75 };
+
+/**
+ * Автоприцілювання (опція рушія), керується числом `weight` 0..1 (0 вимикає, 1 найсильніше):
+ *  - під час повороту приціл м'яко підводиться до ворога біля центру екрана: поворот у конусі maxAngleDeg сповільнюється (frictionMax) і приціл
+ *    підтягується до цілі (pullDegPerS), сильніше в центрі конуса; без повороту приціл не рухається;
+ *  - постріл влучає в ворога, що лишився трохи осторонь тіла, у конусі maxAngleDeg * weight (кут до краю тіла) за умови прямої видимості.
+ * Сила для кожного типу ворога додатково множиться на `ENEMY_TYPES[...].autoAim` (0..1, 0 вимикає допомогу для цього типу). Діє на відстані до maxDist.
+ */
+export const AUTO_AIM = { enabled: true, weight: 0.5, maxAngleDeg: 10, maxDist: 20, frictionMax: 0.7, pullDegPerS: 40 };
 
 /** Постріл: поки лише спалах і запис у лог (цілей немає). */
 export const SHOOT = {

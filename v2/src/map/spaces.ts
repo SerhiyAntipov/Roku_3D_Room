@@ -47,7 +47,7 @@ export interface Spaces {
 
 const N4: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
-export function buildSpaces(level: CompiledLevel, origin: { x: number; z: number }, geom: FaceGeom): Spaces {
+export function buildSpaces(level: CompiledLevel, origin: { x: number; z: number }, geom: FaceGeom, nActors = 0): Spaces {
     const { cols, rows } = level;
     const type = (c: number, r: number): string => (c < 0 || r < 0 || c >= cols || r >= rows ? "wall" : level.cells[r][c].type);
     const passable = (c: number, r: number): boolean => type(c, r) !== "wall";
@@ -194,7 +194,7 @@ export function buildSpaces(level: CompiledLevel, origin: { x: number; z: number
         }
     });
     // вороги: стартовий простір за стартовою клітинкою
-    const nAct = level.enemies.length;
+    const nAct = Math.max(level.enemies.length, nActors); // пул акторів для появи ворогів: слоти за межами карти без простору (-1)
     const actorSpace = new Int16Array(nAct).fill(-1);
     const actorLists: number[][] = Array.from({ length: count }, () => []);
     level.enemies.forEach((en, a) => {

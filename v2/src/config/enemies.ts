@@ -7,10 +7,12 @@ export interface EnemyType {
     width: number;
     height: number;
     hp: number;
+    /** Автоприцілювання для цього ворога: множник кута допомоги 0..1 (0 вимикає допомогу для нього; див. AUTO_AIM у controls.ts). */
+    autoAim: number;
 }
 
 export const ENEMY_TYPES: Record<string, EnemyType> = {
-    soldier: { label: "солдат", width: 0.8, height: 1.6, hp: 3 }
+    soldier: { label: "солдат", width: 0.8, height: 1.6, hp: 3, autoAim: 1 }
 };
 
 export const KNOWN_ENEMIES = Object.keys(ENEMY_TYPES);
@@ -97,7 +99,59 @@ export const ENEMY_AI = {
  * fadeS: тривалість розчинення (альфа 1 -> 0), с; 0 = зникає миттєво.
  * minS: найраніше зникнення, с після смерті (діє для обох режимів): навіть якщо камера вже вийшла, тіло лежить не менше minS.
  */
-export const ENEMY_CORPSE: { mode: "leaveSpace" | "timer" | "never"; afterS: number; minS: number; fadeS: number } = { mode: "leaveSpace", afterS: 20, minS: 5, fadeS: 1.5 };
+export const ENEMY_CORPSE: { mode: "leaveSpace" | "timer" | "never"; afterS: number; minS: number; fadeS: number } = { mode: "timer", afterS: 5, minS: 5, fadeS: 1.5 };
+
+/**
+ * Випадкова поява ворогів (див. doc/enemy-spawning.md). Режим "trickle": раз на випадковий інтервал, поки живих менше maxAlive, ворог з'являється поза полем зору
+ * гравця на відстані по шляху [minDistCells, maxDistCells] і з імовірністю alertedChance одразу йде за гравцем. "waves" і "respawn" ще не реалізовані.
+ */
+export const ENEMY_SPAWN: {
+    enabled: boolean;
+    mode: "trickle" | "waves" | "respawn";
+    poolSize: number;
+    maxAlive: number;
+    maxTotal: number;
+    intervalS: [number, number];
+    initialDelayS: number;
+    minDistCells: number;
+    maxDistCells: number;
+    minGapCells: number;
+    alertedChance: number;
+    tickS: number;
+    attempts: number;
+    types: Record<string, number>;
+    seed: number;
+} = {
+    enabled: true,
+    mode: "trickle",
+    poolSize: 10, // слотів резерву під появу (разом з ворогами карти)
+    maxAlive: 6, // скільки ворогів живих одночасно (разом з ворогами карти) для появи
+    maxTotal: 0, // усього поява за гру; 0 = без обмеження
+    intervalS: [8, 15],
+    initialDelayS: 10,
+    minDistCells: 10,
+    maxDistCells: 40,
+    minGapCells: 2,
+    alertedChance: 1,
+    tickS: 0.5,
+    attempts: 30,
+    types: { soldier: 1 },
+    seed: 0 // 0 = Math.random, інакше детермінований ГВЧ
+};
+
+/**
+ * Здобич з тіла (doc/enemy-spawning.md, розділ «Здобич з тіла»): коли гравець переступає лежаче тіло (один раз за тіло) він отримує
+ * патрони (завжди) і з імовірністю bonusChance малий приз: монети або кілька відсотків здоров'я (за вагами). Тіло можна обшукати, коли воно вже лежить (afterDeathS).
+ */
+export const ENEMY_LOOT: { enabled: boolean; radiusCells: number; afterDeathS: number; ammo: [number, number]; bonusChance: number; coins: { weight: number; count: [number, number] }; health: { weight: number; heal: [number, number] } } = {
+    enabled: true,
+    radiusCells: 0.7,
+    afterDeathS: 1.0,
+    ammo: [3, 6],
+    bonusChance: 0.4,
+    coins: { weight: 2, count: [2, 3] },
+    health: { weight: 1, heal: [5, 10] }
+};
 
 /** Гравець у бою. */
 export const PLAYER_STATS = {

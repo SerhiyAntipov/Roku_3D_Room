@@ -37,7 +37,7 @@ import {
     WALL_CELL,
     WALL_TEX_W_PX
 } from "../constants";
-import { ACTION_MESSAGE_MS, AUTO_DOORS, DOOR_ANIM, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
+import { ACTION_MESSAGE_MS, AUTO_AIM, AUTO_DOORS, DEATH_CAM, DOOR_ANIM, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
 import type { HoldAction, PressAction } from "../config/controls";
 import { moveWithCollision } from "../map/collision";
 import { ENV, resolveTint } from "../config/environment";
@@ -52,8 +52,11 @@ import { loadMap } from "../map/load";
 import type { CompiledMap } from "../map/types";
 import { floorDecalRect } from "../map/decal";
 import { createEnemyState, hurtEnemy, lineOfSight, stepEnemy } from "../map/ai";
+import { makeRng, pickSpawnCell } from "../map/spawn";
+import { rollLoot } from "../map/loot";
+import { aimAssistTurn, pickTarget, type AimTarget } from "../map/aim";
 import type { EnemyState } from "../map/ai";
-import { ENEMY_AI, ENEMY_CORPSE, ENEMY_DEATH_FRAMES, ENEMY_DEATH_FRAME_S, ENEMY_PAIN_FRAME, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
+import { ENEMY_AI, ENEMY_CORPSE, ENEMY_LOOT, ENEMY_SPAWN, ENEMY_DEATH_FRAMES, ENEMY_DEATH_FRAME_S, ENEMY_PAIN_FRAME, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
 import { MUSIC, STATUS_BAR } from "../config/hud";
 import { SFX, SFX_BASE, SFX_CORE, SFX_HEARD_DIST, SFX_MAX_CHANNELS, SFX_MAX_LEN_S } from "../config/sounds";
 import { AUTO_PICKUP_RANGE, ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
@@ -115,25 +118,33 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     });
     const collected: Record<string, number> = {};
     // Вороги: позиції (поки статичні), півширина для буфера перекриття; етап 1: демонстраційний цикл кадрів, без ШІ
-    const ENEMIES = LEVEL.enemies;
+    // Вороги карти й резерв під випадкову появу (ENEMY_SPAWN.poolSize): порожні слоти неактивні й «мертві», займаються при появі
+    const N_MAP = LEVEL.enemies.length;
+    const POOL_TYPE = Object.keys(ENEMY_SPAWN.types)[0] ?? "soldier";
+    const ENEMIES = [...LEVEL.enemies, ...Array.from({ length: ENEMY_SPAWN.enabled ? ENEMY_SPAWN.poolSize : 0 }, () => ({ type: POOL_TYPE, col: 0, row: 0, x: 0, z: 0 }))];
+    const inactiveState = (): EnemyState => ({ ...createEnemyState(0, 0, 0), mode: "dead", t: 999 });
     const actorX = new Float64Array(ENEMIES.length);
     const actorZ = new Float64Array(ENEMIES.length);
     const actorHalf = new Float64Array(ENEMIES.length);
     const actorActive = new Uint8Array(ENEMIES.length).fill(1);
+    actorActive.fill(0, N_MAP);
     ENEMIES.forEach((en, a) => {
         actorX[a] = en.x;
         actorZ[a] = en.z;
         actorHalf[a] = (ENEMY_TYPES[en.type]?.width ?? 0.8) / 2;
     });
-    const enemyState: EnemyState[] = ENEMIES.map(en => createEnemyState(en.x, en.z, ENEMY_TYPES[en.type]?.hp ?? 3));
+    const enemyState: EnemyState[] = ENEMIES.map((en, a) => (a < N_MAP ? createEnemyState(en.x, en.z, ENEMY_TYPES[en.type]?.hp ?? 3) : inactiveState()));
     const corpseAlpha = new Float64Array(ENEMIES.length).fill(1); // прозорість тіла під час розчинення
     const fadeAt = new Float64Array(ENEMIES.length).fill(-1); // час після смерті (es.t), коли почалось розчинення
+    let camDrop = 0; // на скільки опущена камера (світові одиниці): при смерті гравця вона падає до підлоги
+    let deathT = 0; // секунд від смерті гравця
+    const looted = new Uint8Array(ENEMIES.length); // тіло вже обшукано (здобич видано)
     const deathSpace = new Int16Array(ENEMIES.length).fill(-1); // простір, де ворог загинув (для зникнення тіла при виході камери)
     let playerHp: number = PLAYER_STATS.hp;
     let playerAmmo: number = PLAYER_STATS.ammo;
     let playerDead = false;
     const spanRes = makeSpanResult(GEOM.count, ITEMS.length + ENEMIES.length);
-    const SPACES = buildSpaces(LEVEL, MAP.origin, GEOM);
+    const SPACES = buildSpaces(LEVEL, MAP.origin, GEOM, ENEMIES.length);
     // зони з власним кольором: простір за точкою з конфігу
     const ZONE_OF_SPACE = new Map<number, ZoneTint>();
     for (const z of ENV.zones[MAP.name] ?? []) {
@@ -449,19 +460,127 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             setTimeout(() => setProp(node, "visible", false), ms);
         }
     };
+    // Випадкова поява ворогів (режим trickle, doc/enemy-spawning.md)
+    const spawnRand = makeRng(ENEMY_SPAWN.seed);
+    let spawnNext: number = ENEMY_SPAWN.initialDelayS; // секунд до дозволеної появи
+    let spawnAcc = 0;
+    let spawnedTotal = 0;
+    const pickSpawnType = (): string => {
+        const keys = Object.keys(ENEMY_SPAWN.types);
+        const sum = keys.reduce((s, k) => s + ENEMY_SPAWN.types[k], 0);
+        let r = spawnRand() * sum;
+        for (const k of keys) {
+            r -= ENEMY_SPAWN.types[k];
+            if (r <= 0) {
+                return k;
+            }
+        }
+        return keys[0] ?? "soldier";
+    };
+    /** Здобич з тіла: коли гравець переступив лежаче тіло, один раз за тіло: патрони завжди, з імовірністю малий приз (монети чи здоров'я). */
+    const lootCorpses = (px: number, pz: number): void => {
+        for (let a = 0; a < ENEMIES.length; a++) {
+            const es = enemyState[a];
+            if (es.mode !== "dead" || actorActive[a] === 0 || looted[a] === 1 || es.t < ENEMY_LOOT.afterDeathS || fadeAt[a] >= 0) {
+                continue;
+            }
+            if ((actorX[a] - px) ** 2 + (actorZ[a] - pz) ** 2 > ENEMY_LOOT.radiusCells * ENEMY_LOOT.radiusCells) {
+                continue;
+            }
+            looted[a] = 1;
+            const l = rollLoot(ENEMY_LOOT, spawnRand, playerHp >= PLAYER_STATS.hp);
+            playerAmmo += l.ammo;
+            const parts = [`патрони +${l.ammo}`];
+            playSfx("pickAmmo");
+            if (l.coins > 0) {
+                collected.coin = (collected.coin ?? 0) + l.coins;
+                score += (ITEM_TYPES.coin?.score ?? 0) * l.coins;
+                parts.push(`монети +${l.coins}`);
+                playSfx("pickCoin");
+            } else if (l.heal > 0) {
+                playerHp = Math.min(PLAYER_STATS.hp, playerHp + l.heal);
+                parts.push(`здоров'я +${l.heal}`);
+                playSfx("pickHealth");
+            }
+            console.log(`[v2] loot corpse=${a} ammo=${l.ammo} coins=${l.coins} heal=${l.heal}`);
+            say(`З тіла: ${parts.join(", ")}`);
+            showStats();
+        }
+    };
+    const trySpawn = (px: number, pz: number): void => {
+        const others: { x: number; z: number }[] = [];
+        for (let a = 0; a < ENEMIES.length; a++) {
+            if (actorActive[a] === 1 && enemyState[a].mode !== "dead") {
+                others.push({ x: actorX[a], z: actorZ[a] });
+            }
+        }
+        if (others.length >= ENEMY_SPAWN.maxAlive || (ENEMY_SPAWN.maxTotal > 0 && spawnedTotal >= ENEMY_SPAWN.maxTotal)) {
+            return;
+        }
+        let slot = -1;
+        for (let a = 0; a < ENEMIES.length; a++) {
+            if (actorActive[a] === 0) {
+                slot = a;
+                break;
+            }
+        }
+        if (slot < 0) {
+            return; // пул зайнятий
+        }
+        const pick = pickSpawnCell(
+            { level: LEVEL, origin: MAP.origin, playerX: px, playerZ: pz, cellSpace: SPACES.cellSpace, playerSpace: spaceAt(SPACES, px, pz), isDoorOpen: isDoorOpenAt, others, rand: spawnRand },
+            { minDistCells: ENEMY_SPAWN.minDistCells, maxDistCells: ENEMY_SPAWN.maxDistCells, minGapCells: ENEMY_SPAWN.minGapCells, attempts: ENEMY_SPAWN.attempts }
+        );
+        if (pick === null) {
+            return; // вдалої точки зараз нема: спробуємо наступного тіку
+        }
+        const type = pickSpawnType();
+        ENEMIES[slot] = { type, col: pick.col, row: pick.row, x: pick.x, z: pick.z };
+        enemyTypeIdx[slot] = ENEMY_TYPE_KEYS.indexOf(type);
+        actorX[slot] = pick.x;
+        actorZ[slot] = pick.z;
+        const es = createEnemyState(pick.x, pick.z, ENEMY_TYPES[type]?.hp ?? 3);
+        if (spawnRand() < ENEMY_SPAWN.alertedChance) {
+            es.alerted = true;
+            es.mode = "chase";
+        }
+        enemyState[slot] = es;
+        corpseAlpha[slot] = 1;
+        looted[slot] = 0;
+        fadeAt[slot] = -1;
+        deathSpace[slot] = -1;
+        actorActive[slot] = 1;
+        setActorSpace(SPACES, slot, spaceAt(SPACES, pick.x, pick.z));
+        spawnedTotal++;
+        spawnNext = ENEMY_SPAWN.intervalS[0] + spawnRand() * (ENEMY_SPAWN.intervalS[1] - ENEMY_SPAWN.intervalS[0]);
+        dirty = true;
+        console.log(`[v2] spawn slot=${slot} type=${type} at=${pick.col},${pick.row} alerted=${es.alerted} total=${spawnedTotal}`);
+    };
+
     const resetWorld = (): void => {
         playerHp = PLAYER_STATS.hp;
         playerAmmo = PLAYER_STATS.ammo;
         playerDead = false;
+        deathT = 0;
         pX = START.x;
         pZ = START.z;
         pYaw = START.yawDeg * DEG;
+        spawnNext = ENEMY_SPAWN.initialDelayS;
+        spawnAcc = 0;
+        spawnedTotal = 0;
         ENEMIES.forEach((en, a) => {
+            if (a >= N_MAP) {
+                enemyState[a] = inactiveState(); // слот під появу: порожній
+                actorActive[a] = 0;
+                setActorSpace(SPACES, a, -1);
+                return;
+            }
             enemyState[a] = createEnemyState(en.x, en.z, ENEMY_TYPES[en.type]?.hp ?? 3);
             actorX[a] = en.x;
             actorZ[a] = en.z;
             actorActive[a] = 1;
             corpseAlpha[a] = 1;
+            looted[a] = 0;
             fadeAt[a] = -1;
             setActorSpace(SPACES, a, spaceAt(SPACES, en.x, en.z));
         });
@@ -493,6 +612,20 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         showStats();
     };
 
+    // Цілі для автоприцілювання: масив оновлюється на місці (без виділення пам'яті щокадру)
+    const aimTargets: AimTarget[] = ENEMIES.map(() => ({ x: 0, z: 0, half: 0, assist: 0, alive: false }));
+    const refreshAimTargets = (): void => {
+        for (let a = 0; a < ENEMIES.length; a++) {
+            const ty = ENEMY_TYPES[ENEMIES[a].type];
+            const t = aimTargets[a];
+            t.x = actorX[a];
+            t.z = actorZ[a];
+            t.half = (ty?.width ?? 0.8) * PLAYER_STATS.hitHalfWidthFactor;
+            t.assist = ty?.autoAim ?? 0;
+            t.alive = actorActive[a] === 1 && enemyState[a].mode !== "dead";
+        }
+    };
+
     /** Постріл гравця: нічого не робить без патронів; влучає у найближчого ворога під прицілом (центр екрана) з прямою видимістю. */
     const shoot = (): void => {
         if (playerDead) {
@@ -511,24 +644,10 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         flash(flashNode, SHOOT.flashMs);
         let msg = "Постріл";
         if (!auto) {
-            const sy = Math.sin(curYaw);
-            const cyw = Math.cos(curYaw);
-            let best = -1;
-            let bestZ = Infinity;
-            for (let a = 0; a < ENEMIES.length; a++) {
-                if (enemyState[a].mode === "dead") {
-                    continue;
-                }
-                const dx = actorX[a] - curX;
-                const dz = actorZ[a] - curZ;
-                const zs = dx * sy + dz * cyw;
-                const xs = dx * cyw - dz * sy;
-                const half = (ENEMY_TYPES[ENEMIES[a].type]?.width ?? 0.8) * PLAYER_STATS.hitHalfWidthFactor;
-                if (zs > 0.1 && zs < bestZ && Math.abs(xs) <= half && lineOfSight(LEVEL, MAP.origin, curX, curZ, actorX[a], actorZ[a], isDoorOpenAt)) {
-                    best = a;
-                    bestZ = zs;
-                }
-            }
+            // ціль: точне влучання під прицілом, інакше автоприцілювання (AUTO_AIM, параметр ENEMY_TYPES[...].autoAim)
+            refreshAimTargets();
+            const best = pickTarget(aimTargets, curX, curZ, curYaw, AUTO_AIM, i => lineOfSight(LEVEL, MAP.origin, curX, curZ, actorX[i], actorZ[i], isDoorOpenAt));
+            const bestZ = best >= 0 ? (actorX[best] - curX) * Math.sin(curYaw) + (actorZ[best] - curZ) * Math.cos(curYaw) : 0;
             if (best >= 0) {
                 const es = enemyState[best];
                 msg = "Влучив";
@@ -884,7 +1003,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                     sh[si] = true;
                 }
                 const hI = Math.round((FOV * ROOM_HEIGHT_WORLD * WALL_CELL) / ((prevZ + sz) / 2));
-                const yI = Math.round(CY - hI / 2);
+                const yI = Math.round(CY - hI / 2 - (camDrop * FOV) / ((prevZ + sz) / 2)); // камера нижче: стіна зсувається вгору на camDrop * FOV / z
                 // останню смугу грані (не зрізану ближньою) розширюємо на піксель вправо: закриває можливу щілину між гранями
                 const wI = vr - vl + (j === n - 1 && vr === strR ? 1 : 0);
                 const cv = lastVals[ni][level];
@@ -998,7 +1117,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             if (ty.bobAmp > 0) {
                 animated = true;
             }
-            const yFloor = CY + (FOV * CAM_H) / zs;
+            const yFloor = CY + (FOV * (CAM_H - camDrop)) / zs;
             const yContact = yFloor - ((ty.lift + bob) * FOV) / zs;
             const top = Math.round(yContact + (1 - ITEM_BASE_ROW) * hPx - hPx);
             const hI = Math.round(hPx);
@@ -1007,8 +1126,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             if (sNode !== undefined) {
                 const wS = wPx * ITEM_SHADOW.widthFactor;
                 const d = ITEM_SHADOW.depthFactor * ty.width;
-                const yN = CY + (FOV * CAM_H) / Math.max(NEAR_PLANE + 0.01, zs - d / 2);
-                const yF = CY + (FOV * CAM_H) / (zs + d / 2);
+                const yN = CY + (FOV * (CAM_H - camDrop)) / Math.max(NEAR_PLANE + 0.01, zs - d / 2);
+                const yF = CY + (FOV * (CAM_H - camDrop)) / (zs + d / 2);
                 const sl = Math.round(sxc - wS / 2);
                 const srr = Math.round(sxc + wS / 2);
                 if (srr > 0 && sl < SCREEN_WIDTH && clipToSprite(r, sl, srr)) {
@@ -1169,10 +1288,10 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             const wPx = (FOV * ty.width * (finfo.canvasW / 128)) / zs; // масштаб однаковий для всіх кадрів: 128 px полотна = ty.width
             const hPx = (FOV * ty.height * (finfo.canvasH / 256)) / zs;
             const bobW = 0; // у кадрах ходьби власне погойдування намальоване
-            const yFloor = CY + (FOV * CAM_H) / Math.max(NEAR_PLANE + 0.01, zs - Math.min(finfo.nearOffset, zs * 0.5)) - (bobW * FOV) / zs;
+            const yFloor = CY + (FOV * (CAM_H - camDrop)) / Math.max(NEAR_PLANE + 0.01, zs - Math.min(finfo.nearOffset, zs * 0.5)) - (bobW * FOV) / zs;
             const decal = finfo.decal;
             // лежачий труп: декаль на підлозі з перспективою (ширина 1/z, глибина 1/z²), стоячі кадри: білборд
-            const dRect = decal ? floorDecalRect(zs, sxc, ENEMY_DECAL.width, ENEMY_DECAL.depth, CAM_H, FOV, CY, NEAR_PLANE) : undefined;
+            const dRect = decal ? floorDecalRect(zs, sxc, ENEMY_DECAL.width, ENEMY_DECAL.depth, CAM_H - camDrop, FOV, CY, NEAR_PLANE) : undefined;
             const wDraw = dRect !== undefined ? dRect.width : wPx;
             // декаль: не тоншою за minTilt від природної висоти, ближній край (низ) лишається на місці
             const dH = dRect !== undefined ? Math.max(dRect.height, dRect.width * (finfo.canvasH / finfo.canvasW) * ENEMY_DECAL.minTilt) : 0;
@@ -1187,8 +1306,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             if (sNode !== undefined) {
                 const wS = wPx * 0.8;
                 const d = 0.6;
-                const yN = CY + (FOV * CAM_H) / Math.max(NEAR_PLANE + 0.01, zs - d / 2);
-                const yF = CY + (FOV * CAM_H) / (zs + d / 2);
+                const yN = CY + (FOV * (CAM_H - camDrop)) / Math.max(NEAR_PLANE + 0.01, zs - d / 2);
+                const yF = CY + (FOV * (CAM_H - camDrop)) / (zs + d / 2);
                 const sl = Math.round(sxc - wS / 2);
                 const srr = Math.round(sxc + wS / 2);
                 if (srr > 0 && sl < SCREEN_WIDTH && clipToSprite(r, sl, srr)) {
@@ -1277,6 +1396,16 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         const dt = Math.min(0.1, (now - lastFrame) / 1000);
         lastFrame = now;
         updateDoors(dt);
+        // Смерть гравця: камера плавно опускається до підлоги (DEATH_CAM), ручне керування заблоковане
+        if (playerDead) {
+            deathT += dt;
+            const k = Math.min(1, deathT / DEATH_CAM.seconds);
+            camDrop = CAM_H * DEATH_CAM.dropFraction * (k * k * (3 - 2 * k));
+            dirty = true;
+        } else if (camDrop !== 0) {
+            camDrop = 0;
+            dirty = true;
+        }
 
         let camX: number;
         let camZ: number;
@@ -1309,8 +1438,14 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             yaw = CORRIDOR_CAM_YAW_AMP_DEG * DEG * Math.sin((2 * Math.PI * t) / 9);
         } else {
             // Ручне керування: поворот і рух уздовж погляду, колізії зі стінами (по осях окремо, тому ковзання вздовж стіни)
-            pYaw += ((hold.turnRight ? 1 : 0) - (hold.turnLeft ? 1 : 0)) * PLAYER.turnDegPerS * DEG * dt;
-            const mv = (hold.moveForward ? 1 : 0) - (hold.moveBack ? 1 : 0);
+            const ctl = !playerDead;
+            const turnIn = (hold.turnRight && ctl ? 1 : 0) - (hold.turnLeft && ctl ? 1 : 0);
+            if (turnIn !== 0 && AUTO_AIM.enabled && AUTO_AIM.weight > 0) {
+                refreshAimTargets();
+            }
+            // поворот з автоприцілюванням: приціл м'яко підводиться до ворога біля центру екрана (лише під час повороту)
+            pYaw += aimAssistTurn(aimTargets, pX, pZ, pYaw, turnIn, PLAYER.turnDegPerS * DEG, dt, AUTO_AIM, i => lineOfSight(LEVEL, MAP.origin, pX, pZ, actorX[i], actorZ[i], isDoorOpenAt));
+            const mv = ctl ? (hold.moveForward ? 1 : 0) - (hold.moveBack ? 1 : 0) : 0;
             if (mv !== 0) {
                 const step = mv * PLAYER.moveSpeedCellsPerS * CORRIDOR_SCALE * dt;
                 const moved = moveWithCollision(LEVEL, MAP.origin, { x: pX, z: pZ }, { x: pX + Math.sin(pYaw) * step, z: pZ + Math.cos(pYaw) * step }, { radius, isDoorOpen: isDoorOpenAt });
@@ -1378,6 +1513,19 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 }
                 if (es.alerted || es.mode === "dead") {
                     dirty = true; // ворог рухається або анімується: перемальовуємо кожен кадр
+                }
+            }
+            if (ENEMY_LOOT.enabled) {
+                lootCorpses(camX, camZ);
+            }
+            if (ENEMY_SPAWN.enabled && ENEMY_SPAWN.mode === "trickle") {
+                spawnNext -= dt;
+                spawnAcc += dt;
+                if (spawnAcc >= ENEMY_SPAWN.tickS) {
+                    spawnAcc = 0;
+                    if (spawnNext <= 0) {
+                        trySpawn(camX, camZ);
+                    }
                 }
             }
         }
@@ -1542,13 +1690,13 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 yd += 360;
             }
             const opened = DOOR_CELLS.filter((_, i) => doorCellOpen[i]).map(d => `${d.col},${d.row}`).join(" ");
-            setHud2(`x ${camX.toFixed(2)}  z ${camZ.toFixed(2)}  yaw ${yd.toFixed(1)}  граней ${spanRes.count}  пул-переповн. ${overflow}  видимість: простори й портали  відкриті двері (col,row): ${opened || "-"}  спрайтів ${spanRes.spriteCount} (малюється ${itemUsed.reduce((x, y) => x + y, 0)})  вороги ${enemyState.filter(e => e.mode !== "dead").length}/${ENEMIES.length}  призи: ${Object.entries(collected).map(([k, v]) => `${ITEM_TYPES[k]?.label ?? k} ${v}`).join(", ") || "-"} (у карті ${itemActive.reduce((a, b) => a + b, 0)})`);
+            setHud2(`POS ${camX.toFixed(2)} ${camZ.toFixed(2)}  YAW ${yd.toFixed(1)}  DOORS ${opened || "-"}  SPR ${spanRes.spriteCount}/${itemUsed.reduce((x, y) => x + y, 0)}  ENEMY ${enemyState.filter((e, a) => e.mode !== "dead" && actorActive[a] === 1).length} (+${spawnedTotal})  LOOT ${Object.entries(collected).map(([k, v]) => `${k} ${v}`).join(" ") || "-"} (${itemActive.reduce((a, b) => a + b, 0)} left)`);
         }
 
         framesThisSec++;
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
-            setHud(`${auto ? "АВТО" : "РУЧНЕ"} (Play: авто/ручне, OK: постріл, Replay: двері/призи)  FPS ${framesThisSec}  x ${camX.toFixed(1)} z ${camZ.toFixed(1)}  yaw ${(yaw / DEG).toFixed(0)}  вузлів ${visibleCount}  комірок за рівнями(${LEVEL_STRIPS.join("/")}) ${lv}  карта ${MAP.name}: ${props.source}`);
+            setHud(`FPS ${framesThisSec}  NODES ${visibleCount}  LOD ${LEVEL_STRIPS.join("/")}=${lv}  FACES ${spanRes.count}  OVF ${overflow}`);
             console.log(`[v2] sfxBusy=${Object.keys(sfxPlaying).length} fps=${framesThisSec} setMs=${tSet} castMs=${tCast} maxWork=${maxWork} maxGap=${maxGap} writes=${writes} skips=${skips} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
             if (auto && tour !== undefined) {
                 lapFps.push(framesThisSec);
@@ -1819,7 +1967,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 />
             ))}
             <label color="0xFFFFFFFF" font="font:MediumSystemFont" text={hud()} translation={[40, 30]} width={1250} height={50} />
-            <label color="0xFFFFEE88" font="font:SmallSystemFont" text={hud2()} translation={[40, 66]} width={1250} height={40} />
+            <label color="0xFFFFFFFF" font="font:MediumSystemFont" text={hud2()} translation={[40, 62]} width={1250} height={40} />
         </group>
     );
 };
