@@ -36,7 +36,7 @@ import {
     WALL_CELL,
     WALL_TEX_W_PX
 } from "../constants";
-import { ACTION_MESSAGE_MS, AUTO_DOORS, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
+import { ACTION_MESSAGE_MS, AUTO_DOORS, DOOR_ANIM, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
 import type { HoldAction, PressAction } from "../config/controls";
 import { moveWithCollision } from "../map/collision";
 import { ENV, resolveTint } from "../config/environment";
@@ -45,6 +45,7 @@ import { TOUR_LOOK_AMP_DEG, TOUR_LOOK_PERIOD_S, TOUR_SPEED_CELLS_PER_S, TOURS } 
 import { buildTour } from "../map/tour";
 import { spanVisibleSpaces } from "../map/portals";
 import { buildSpaces, setActorSpace, spaceAt } from "../map/spaces";
+import { slideFaceEnds, slideSide, slideSlot, SLIDE_Q } from "../map/door-slide";
 import { buildFaceGeom, makeSpanResult, MAX_IV, spanVisible } from "../map/spans";
 import { loadMap } from "../map/load";
 import type { CompiledMap } from "../map/types";
@@ -202,10 +203,62 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     const isDown: Record<string, boolean> = {}; // клавіша зараз натиснута (щоб відрізняти автоповтор від нового натискання)
     const lastPress: Record<string, number> = {}; // час останнього справжнього натискання, мс
     const doorCellOpen: boolean[] = new Array(DOOR_CELLS.length).fill(false); // стан за коміркою дверей
-    const doorOpen = (ci: number): boolean => FACE_DOOR[ci] >= 0 && doorCellOpen[FACE_DOOR[ci]];
-    const isDoorOpenAt = (col: number, row: number): boolean => DOOR_CELLS.some((d, i) => doorCellOpen[i] && d.col === col && d.row === row);
+    // Зсув дверей: doorCellOpen це ціль (відчинити/зачинити), doorPos 0..1 її анімація, doorQ квантований зсув 0..SLIDE_Q (map/door-slide.ts)
+    const doorPos = new Float64Array(DOOR_CELLS.length);
+    const doorQ = new Int8Array(DOOR_CELLS.length);
+    const FACE_SIDE = new Int8Array(GEOM.count); // бік зсуву грані дверей (+1/-1)
+    const DOOR_FACES: { f: number; id: number; ax: number; az: number; bx: number; bz: number; side: 1 | -1 }[] = [];
+    for (let f = 0; f < GEOM.count; f++) {
+        if (FACE_DOOR[f] >= 0) {
+            const side = slideSide(GEOM.ax[f], GEOM.az[f], GEOM.bx[f], GEOM.bz[f]);
+            FACE_SIDE[f] = side;
+            DOOR_FACES.push({ f, id: FACE_DOOR[f], ax: GEOM.ax[f], az: GEOM.az[f], bx: GEOM.bx[f], bz: GEOM.bz[f], side });
+        }
+    }
+    const doorEnds = [0, 0, 0, 0];
+    const applyDoorGeom = (id: number): void => {
+        for (const df of DOOR_FACES) {
+            if (df.id === id) {
+                slideFaceEnds(df.ax, df.az, df.bx, df.bz, df.side, doorQ[id], doorEnds);
+                GEOM.ax[df.f] = doorEnds[0];
+                GEOM.az[df.f] = doorEnds[1];
+                GEOM.bx[df.f] = doorEnds[2];
+                GEOM.bz[df.f] = doorEnds[3];
+                GEOM.mx[df.f] = (doorEnds[0] + doorEnds[2]) / 2;
+                GEOM.mz[df.f] = (doorEnds[1] + doorEnds[3]) / 2;
+            }
+        }
+    };
+    const doorOpen = (ci: number): boolean => FACE_DOOR[ci] >= 0 && doorQ[FACE_DOOR[ci]] >= SLIDE_Q;
+    /** Двері прохідні (для колізій і видимості ШІ), коли відчинені достатньо. */
+    const PASS_Q = Math.round(DOOR_ANIM.passPos * SLIDE_Q);
+    const isDoorOpenAt = (col: number, row: number): boolean => DOOR_CELLS.some((d, i) => doorQ[i] >= PASS_Q && d.col === col && d.row === row);
     let dirty = true; // потрібно перемалювати, навіть якщо камера не рухалась (зміна дверей)
     let auto = CORRIDOR_AUTO_CAMERA_DEFAULT;
+    /** Анімація дверей до цілі doorCellOpen; в автотурі (заміри) без анімації. */
+    const updateDoors = (dtS: number): void => {
+        const step = dtS / DOOR_ANIM.durationS;
+        for (let i = 0; i < DOOR_CELLS.length; i++) {
+            const target = doorCellOpen[i] ? 1 : 0;
+            let p = doorPos[i];
+            if (auto) {
+                p = target;
+            } else if (p < target) {
+                p = Math.min(target, p + step);
+            } else if (p > target) {
+                p = Math.max(target, p - step);
+            }
+            if (p !== doorPos[i]) {
+                doorPos[i] = p;
+                const q = Math.round(p * SLIDE_Q);
+                if (q !== doorQ[i]) {
+                    doorQ[i] = q;
+                    applyDoorGeom(i);
+                }
+                dirty = true;
+            }
+        }
+    };
     // Авто-тур по карті (детермінований, див. map/tour.ts): камера їде по ламаній із постійною швидкістю, двері на шляху відкриті
     const tourPoints = TOURS[MAP.name] as [number, number][] | undefined;
     const tour = tourPoints !== undefined ? buildTour(tourPoints) : undefined;
@@ -668,7 +721,10 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     };
 
     /** Малює комірку на рівні `level` (межі рівномірні за світовою довжиною). */
-    const drawCell = (ci: number, wantLevel: number, sr: number, x0: number, z0: number, x1: number, z1: number): void => {
+    const bLeft = new Float64Array(40);
+    const bZ = new Float64Array(40);
+    const bOk = new Uint8Array(40);
+    const drawCell = (ci: number, wantLevel: number, sr: number, x0: number, z0: number, x1: number, z1: number, slideQ = 0, side: 1 | -1 = 1): void => {
         const ni = CELL_NAME[ci];
         // Якщо пул потрібного рівня повний, грань падає на грубіший рівень, потім на тонший; викидається лише без місця взагалі
         let level = wantLevel;
@@ -691,82 +747,91 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         usedNow[ni][level] = slot + 1;
         const nd = nodes[ni][level];
         const sh = shown[ni][level];
-        let prevOk = false;
-        let prevLeft = 0;
-        let prevZ = 0;
-        for (let k = 0; k <= n; k++) {
-            const u = k / n;
+        for (let j = 0; j <= n; j++) {
+            const u = j / n;
             const sx = x0 + (x1 - x0) * u;
             const sz = z0 + (z1 - z0) * u;
-            const ok = sz > NEAR_PLANE;
-            const left = ok ? CX + (sx / sz) * FOV : 0;
-            if (k > 0) {
-                const si = (k - 1) * cap + slot;
-                const node = nd[si] as DomNode;
-                // Цілі піксельні межі смуги: сусідні смуги стикаються без щілин і накладань
-                const strL = Math.round(prevLeft);
-                const strR = Math.round(left);
-                // Видима частина смуги: найбільший перетин із видимими підінтервалами грані (що закрито ближчими, не малюється)
-                let vl = 0;
-                let vr = 0;
-                if (ok && prevOk && strR > strL && strR > 0 && strL < SCREEN_WIDTH) {
-                    let best = 0.99;
-                    const ivBase = sr * MAX_IV;
-                    for (let q = 0; q < spanRes.ivCount[sr]; q++) {
-                        // до краю екрана смугу не обрізаємо (вузол виходить за екран, текстура не стискається); обрізаємо лише по межі ближньої грані
-                        const ivs = spanRes.ivS[ivBase + q];
-                        const ive = spanRes.ivE[ivBase + q];
-                        const lo = ivs <= 0.5 ? strL : Math.max(Math.round(ivs), strL);
-                        const hi = ive >= SCREEN_WIDTH - 0.5 ? strR : Math.min(Math.round(ive), strR);
-                        if (hi - lo > best) {
-                            best = hi - lo;
-                            vl = lo;
-                            vr = hi;
-                        }
-                    }
-                }
-                if (vr > vl) {
-                    if (!sh[si]) {
-                        setProp(node, "visible", true);
-                        sh[si] = true;
-                    }
-                    const hI = Math.round((FOV * ROOM_HEIGHT_WORLD * WALL_CELL) / ((prevZ + sz) / 2));
-                    const yI = Math.round(CY - hI / 2);
-                    // останню смугу грані (не зрізану ближньою) розширюємо на піксель вправо: закриває можливу щілину між гранями
-                    const wI = vr - vl + (k === n && vr === strR ? 1 : 0);
-                    const cv = lastVals[ni][level];
-                    const cb = si * 4;
-                    if (cv[cb + 2] !== wI) {
-                        cv[cb + 2] = wI;
-                        setProp(node, "width", wI);
-                        writes++;
-                    } else {
-                        skips++;
-                    }
-                    if (cv[cb + 3] !== hI) {
-                        cv[cb + 3] = hI;
-                        setProp(node, "height", hI);
-                        writes++;
-                    } else {
-                        skips++;
-                    }
-                    if (cv[cb] !== vl || cv[cb + 1] !== yI) {
-                        cv[cb] = vl;
-                        cv[cb + 1] = yI;
-                        setProp(node, "translation", [vl, yI]);
-                        writes++;
-                    } else {
-                        skips++;
-                    }
-                    visibleCount++;
-                } else if (sh[si]) {
+            bZ[j] = sz;
+            bOk[j] = sz > NEAR_PLANE ? 1 : 0;
+            bLeft[j] = sz > NEAR_PLANE ? CX + (sx / sz) * FOV : 0;
+        }
+        for (let k = 0; k < n; k++) {
+            const si = k * cap + slot;
+            const node = nd[si] as DomNode;
+            const j = slideQ > 0 ? slideSlot(k, n, side, slideQ) : k; // слот, де малюється смуга k (двері їдуть, смуги в стіні вилучені)
+            if (j < 0) {
+                if (sh[si]) {
                     setProp(node, "visible", false);
                     sh[si] = false;
                 }
+                continue;
             }
-            prevOk = ok;
-            prevLeft = left;
-            prevZ = sz;
+            const prevOk = bOk[j] === 1;
+            const ok = bOk[j + 1] === 1;
+            const prevLeft = bLeft[j];
+            const left = bLeft[j + 1];
+            const prevZ = bZ[j];
+            const sz = bZ[j + 1];
+            // Цілі піксельні межі смуги: сусідні смуги стикаються без щілин і накладань
+            const strL = Math.round(prevLeft);
+            const strR = Math.round(left);
+            // Видима частина смуги: найбільший перетин із видимими підінтервалами грані (що закрито ближчими, не малюється)
+            let vl = 0;
+            let vr = 0;
+            if (ok && prevOk && strR > strL && strR > 0 && strL < SCREEN_WIDTH) {
+                let best = 0.99;
+                const ivBase = sr * MAX_IV;
+                for (let q = 0; q < spanRes.ivCount[sr]; q++) {
+                    // до краю екрана смугу не обрізаємо (вузол виходить за екран, текстура не стискається); обрізаємо лише по межі ближньої грані
+                    const ivs = spanRes.ivS[ivBase + q];
+                    const ive = spanRes.ivE[ivBase + q];
+                    const lo = ivs <= 0.5 ? strL : Math.max(Math.round(ivs), strL);
+                    const hi = ive >= SCREEN_WIDTH - 0.5 ? strR : Math.min(Math.round(ive), strR);
+                    if (hi - lo > best) {
+                        best = hi - lo;
+                        vl = lo;
+                        vr = hi;
+                    }
+                }
+            }
+            if (vr > vl) {
+                if (!sh[si]) {
+                    setProp(node, "visible", true);
+                    sh[si] = true;
+                }
+                const hI = Math.round((FOV * ROOM_HEIGHT_WORLD * WALL_CELL) / ((prevZ + sz) / 2));
+                const yI = Math.round(CY - hI / 2);
+                // останню смугу грані (не зрізану ближньою) розширюємо на піксель вправо: закриває можливу щілину між гранями
+                const wI = vr - vl + (j === n - 1 && vr === strR ? 1 : 0);
+                const cv = lastVals[ni][level];
+                const cb = si * 4;
+                if (cv[cb + 2] !== wI) {
+                    cv[cb + 2] = wI;
+                    setProp(node, "width", wI);
+                    writes++;
+                } else {
+                    skips++;
+                }
+                if (cv[cb + 3] !== hI) {
+                    cv[cb + 3] = hI;
+                    setProp(node, "height", hI);
+                    writes++;
+                } else {
+                    skips++;
+                }
+                if (cv[cb] !== vl || cv[cb + 1] !== yI) {
+                    cv[cb] = vl;
+                    cv[cb + 1] = yI;
+                    setProp(node, "translation", [vl, yI]);
+                    writes++;
+                } else {
+                    skips++;
+                }
+                visibleCount++;
+            } else if (sh[si]) {
+                setProp(node, "visible", false);
+                sh[si] = false;
+            }
         }
     };
 
@@ -1127,6 +1192,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
 
         const dt = Math.min(0.1, (now - lastFrame) / 1000);
         lastFrame = now;
+        updateDoors(dt);
 
         let camX: number;
         let camZ: number;
@@ -1337,9 +1403,13 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                         desired = L;
                     }
                 }
+                const slideQ = FACE_DOOR[ci] >= 0 ? doorQ[FACE_DOOR[ci]] : 0;
+                if (slideQ > 0) {
+                    desired = 0; // двері в русі малюються найтоншим рівнем: смуги зсуваються на ціле число слотів
+                }
                 cur[ci] = desired;
                 cellsPerLevel[desired]++;
-                drawCell(ci, desired, fi, x0, z0, x1, z1);
+                drawCell(ci, desired, fi, x0, z0, x1, z1, slideQ, FACE_SIDE[ci] >= 0 ? 1 : -1);
             }
         }
         prevCount = spanRes.count;

@@ -56,6 +56,9 @@ export const AUTO_DOORS = {
     closeDelayS: 0.6
 };
 
+/** Анімація дверей: панель зсувається вбік у стіну за durationS; двері прохідні (колізії, видимість ШІ), коли зсунуті не менше passPos. */
+export const DOOR_ANIM = { durationS: 0.7, passPos: 0.75 };
+
 /** Постріл: поки лише спалах і запис у лог (цілей немає). */
 export const SHOOT = {
     flashMs: 90,
