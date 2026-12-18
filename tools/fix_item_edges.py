@@ -29,7 +29,8 @@ for f in sorted(os.listdir(a.items_dir)):
     name = f[: -len("_128.webp")]
     src = os.path.join(a.items_dir, f)
     keep = os.path.join(orig_dir, f)
-    if not os.path.exists(keep):
+    # новий арт від дизайнера: файл у items/ новіший за збережений оригінал (після обробки ми вирівнюємо час, тож повторний запуск безпечний)
+    if not os.path.exists(keep) or os.path.getmtime(src) > os.path.getmtime(keep) + 1:
         shutil.copy2(src, keep)
     im = Image.open(keep).convert("RGBA")  # завжди від оригіналу, тож скрипт можна запускати повторно
     px = np.asarray(im).astype(np.float64)
@@ -63,6 +64,8 @@ for f in sorted(os.listdir(a.items_dir)):
     out[:, :, :3][edge] = rgb[edge]
     res = Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGBA")
     res.save(src, lossless=True)
+    t_keep = os.path.getmtime(keep)
+    os.utime(src, (t_keep, t_keep))
     sdir = os.path.join(a.items_dir, "strips", f"{name}_128_w{128 // STRIPS}")
     os.makedirs(sdir, exist_ok=True)
     for k in range(STRIPS):
