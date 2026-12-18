@@ -10,7 +10,7 @@ export const ARTS_BASE_URL = "http://192.168.0.100/cdn/v_1_0_1_3D_Room/";
 // export const ARTS_BASE_URL = "https://cdn.slotstv.xyz/games/slots1/v_1_0_1_3D_Room/";
 export const RETRY_FILE_DOWNLOAD_NUM = 3;
 // Версія арт-файлів: додається до URL як ?v=. Roku кешує навіть невдалі відповіді (404) за URL, тому після зміни/додавання файлів на CDN версію треба збільшувати.
-export const ASSET_VERSION = "53";
+export const ASSET_VERSION = "55";
 // Карта, що вантажиться з CDN: ARTS_BASE_URL + maps/<MAP_NAME>.json (вбудована bunker1 запасна, якщо CDN недоступний).
 export const MAP_NAME = "bunker1";
 // Тест: брати копії текстур із червоною рамкою 5 px по периметру комірки (wall_*_frame_*, door_frame_*), щоб бачити межі блоків.
@@ -87,6 +87,7 @@ export const CORRIDOR_SCALE_WITH_HEIGHT = true; // false: розміри кор�
 export const CORRIDOR_SCALE = CORRIDOR_SCALE_WITH_HEIGHT ? ROOM_HEIGHT_CELLS / CORRIDOR_REF_HEIGHT_CELLS : 1;
 export const STEP_MAX_PX = 12; // ліміт ступеня між сусідніми смугами, px: комірка ділиться на найменшу кількість смуг (1/2/4/8/16), при якій (різниця висот країв комірки / кількість смуг) <= ліміту
 export const STEP_HYST = 0.8; // гістерезис: на грубіший рівень комірка переходить, лише коли ступінь <= STEP_MAX_PX * STEP_HYST (проти миготіння на межі)
+export const CLIP_STRIP_MAX_PX = 6; // грань, частково закрита ближчою, малюється смугами не ширшими за це (px): обрізана смуга стискає текстуру, тож стискається лише крайня тонка смуга, а не вся комірка
 export const CORRIDOR_CAM_Z_MIN = 0.5 * CORRIDOR_SCALE; // камера їздить вперед-назад між цими значеннями (комірки)
 export const CORRIDOR_CAM_Z_MAX = 9.5 * CORRIDOR_SCALE;
 export const CORRIDOR_CAM_Z_PERIOD_S = 24;

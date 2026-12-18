@@ -30,6 +30,7 @@ import {
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
     STEP_HYST,
+    CLIP_STRIP_MAX_PX,
     STEP_MAX_PX,
     UI_SCALE,
     WALL_TEX_H_PX,
@@ -236,10 +237,42 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     let dirty = true; // потрібно перемалювати, навіть якщо камера не рухалась (зміна дверей)
     let auto = CORRIDOR_AUTO_CAMERA_DEFAULT;
     /** Анімація дверей до цілі doorCellOpen; в автотурі (заміри) без анімації. */
+    // Тон підлоги й стелі міняється в момент, коли двері починають відчинятись: підлога одразу стає кольором зони за дверима (простір по той бік від камери).
+    // Простори навколо дверей: власний (коміркa дверей), перед площиною (за напрямком edge) і позаду.
+    const doorOwn: number[] = [];
+    const doorFront: number[] = [];
+    const doorBack: number[] = [];
+    DOOR_CELLS.forEach(d => {
+        const cell = LEVEL.cells[d.row][d.col];
+        const edge = cell.type === "door" ? cell.edge : "N";
+        const dc = edge === "E" ? 1 : edge === "W" ? -1 : 0;
+        const dr = edge === "S" ? 1 : edge === "N" ? -1 : 0; // N = рядок угору (z більше)
+        const sp = (c: number, r: number): number => (c < 0 || r < 0 || c >= LEVEL.cols || r >= LEVEL.rows ? -1 : SPACES.cellSpace[r * LEVEL.cols + c]);
+        doorOwn.push(sp(d.col, d.row));
+        doorFront.push(sp(d.col + dc, d.row + dr));
+        doorBack.push(sp(d.col - dc, d.row - dr));
+    });
+    const doorWasOpen = new Uint8Array(DOOR_CELLS.length);
+    let tintDoor = -1; // двері, що задали тон; -1 = тон за простором камери
+    let tintSpace = -1; // простір, чия зона зараз задає тон
+    let tintFrom = -1; // простір камери в момент відкриття
+    const onDoorOpened = (i: number): void => {
+        const cs = spaceAt(SPACES, curX, curZ);
+        const dest = cs === doorFront[i] ? doorBack[i] : cs === doorBack[i] || cs === doorOwn[i] ? doorFront[i] : -1;
+        if (dest >= 0 && dest !== cs) {
+            tintDoor = i;
+            tintSpace = dest;
+            tintFrom = cs;
+        }
+    };
     const updateDoors = (dtS: number): void => {
         const step = dtS / DOOR_ANIM.durationS;
         for (let i = 0; i < DOOR_CELLS.length; i++) {
             const target = doorCellOpen[i] ? 1 : 0;
+            if (!auto && target === 1 && doorWasOpen[i] === 0) {
+                onDoorOpened(i);
+            }
+            doorWasOpen[i] = target;
             let p = doorPos[i];
             if (auto) {
                 p = target;
@@ -1322,7 +1355,11 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             actorHalf[a] = (fi.decal ? ENEMY_DECAL.width : (ENEMY_TYPES[ENEMIES[a].type]?.width ?? 0.8) * (fi.canvasW / 128)) / 2;
         }
         // тон підлоги й стелі за зоною камери (змінюється лише при переході в іншу зону)
-        const zoneNow = camSpace >= 0 ? ZONE_OF_SPACE.get(camSpace) : undefined;
+        // Тон за зоною камери, але від моменту відкриття дверей і до їх закриття чи переходу камери в простір за ними: за зоною простору за дверима.
+        if (tintDoor >= 0 && (!doorCellOpen[tintDoor] || auto || camSpace === tintSpace || (camSpace !== tintFrom && camSpace !== doorOwn[tintDoor]))) {
+            tintDoor = -1;
+        }
+        const zoneNow = tintDoor >= 0 ? ZONE_OF_SPACE.get(tintSpace) : camSpace >= 0 ? ZONE_OF_SPACE.get(camSpace) : undefined;
         if (zoneNow !== envZone || envApplied === "") {
             envZone = zoneNow;
             const tint = resolveTint(zoneNow, ENV.flashlight.on);
@@ -1403,6 +1440,20 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                         }
                         desired = L;
                     }
+                }
+                // Грань частково закрита ближчою (видима лише частина екранного інтервалу): обрізка смуги стискає її текстуру. Щоб стискалась лише
+                // крайня тонка смуга, а не вся комірка (плоска стіна навпроти камери має один рівень n=1), такі грані ріжемо на смуги <= CLIP_STRIP_MAX_PX.
+                const full = Math.min(Math.max(spanRes.sx0[fi], spanRes.sx1[fi]), SCREEN_WIDTH) - Math.max(Math.min(spanRes.sx0[fi], spanRes.sx1[fi]), 0);
+                if (spanRes.visPx[fi] < full - 2) {
+                    const need = Math.ceil(full / CLIP_STRIP_MAX_PX);
+                    let fine = 0;
+                    for (let L = NL - 1; L >= 0; L--) {
+                        if (LEVELS[L].n >= need) {
+                            fine = L;
+                            break;
+                        }
+                    }
+                    desired = Math.min(desired, fine);
                 }
                 const slideQ = FACE_DOOR[ci] >= 0 ? doorQ[FACE_DOOR[ci]] : 0;
                 if (slideQ > 0) {
