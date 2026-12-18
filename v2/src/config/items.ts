@@ -14,13 +14,15 @@ export interface ItemType {
     bobPeriodS: number;
     /** true: підбирається сам, коли камера проходить ближче AUTO_PICKUP_RANGE; false: лише кнопкою Replay. */
     autoPickup: boolean;
+    /** Очки за підбір. */
+    score: number;
 }
 
 export const ITEM_TYPES: Record<string, ItemType> = {
-    coin: { label: "монета", width: 0.42, height: 0.42, lift: 0.04, bobAmp: 0.05, bobPeriodS: 2.2, autoPickup: true },
-    ammo: { label: "патрони", width: 0.5, height: 0.5, lift: 0, bobAmp: 0, bobPeriodS: 1, autoPickup: true },
-    medkit: { label: "аптечка", width: 0.5, height: 0.5, lift: 0, bobAmp: 0, bobPeriodS: 1, autoPickup: true },
-    gem: { label: "кристал", width: 0.42, height: 0.42, lift: 0.06, bobAmp: 0.06, bobPeriodS: 1.8, autoPickup: true }
+    coin: { label: "монета", width: 0.42, height: 0.42, lift: 0.04, bobAmp: 0.05, bobPeriodS: 2.2, autoPickup: true, score: 10 },
+    ammo: { label: "патрони", width: 0.5, height: 0.5, lift: 0, bobAmp: 0, bobPeriodS: 1, autoPickup: true, score: 0 },
+    medkit: { label: "аптечка", width: 0.5, height: 0.5, lift: 0, bobAmp: 0, bobPeriodS: 1, autoPickup: true, score: 0 },
+    gem: { label: "кристал", width: 0.42, height: 0.42, lift: 0.06, bobAmp: 0.06, bobPeriodS: 1.8, autoPickup: true, score: 100 }
 };
 
 export const KNOWN_ITEMS = Object.keys(ITEM_TYPES);

@@ -52,6 +52,7 @@ import { floorDecalRect } from "../map/decal";
 import { createEnemyState, lineOfSight, stepEnemy } from "../map/ai";
 import type { EnemyState } from "../map/ai";
 import { ENEMY_AI, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
+import { STATUS_BAR } from "../config/hud";
 import { AUTO_PICKUP_RANGE, ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
 
@@ -250,7 +251,14 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     let msgToken = 0;
     let flashNode: DomNode | undefined;
     let hurtNode: DomNode | undefined;
-    const [stats, setStats] = createSignal("");
+    const [vFloor] = createSignal("1");
+    const [vScore, setVScore] = createSignal("0");
+    const [vLives, setVLives] = createSignal(String(PLAYER_STATS.lives));
+    const [vHealth, setVHealth] = createSignal(String(PLAYER_STATS.hp));
+    const [vAmmo, setVAmmo] = createSignal(String(PLAYER_STATS.ammo));
+    const [hpColor, setHpColor] = createSignal(STATUS_BAR.color);
+    let score = 0;
+    let lives: number = PLAYER_STATS.lives;
 
     const say = (text: string): void => {
         const token = ++msgToken;
@@ -263,7 +271,12 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     };
 
     const showStats = (): void => {
-        setStats(`HP ${Math.max(0, Math.round(playerHp))}   Патрони ${playerAmmo}   Вороги ${enemyState.filter(e => e.mode !== "dead").length}/${ENEMIES.length}`);
+        const hp = Math.max(0, Math.round(playerHp));
+        setVScore(String(score).padStart(6, "0"));
+        setVLives(String(lives));
+        setVHealth(String(hp));
+        setVAmmo(String(playerAmmo));
+        setHpColor(hp <= STATUS_BAR.lowHp ? STATUS_BAR.lowHpColor : STATUS_BAR.color);
     };
     showStats();
     const flash = (node: DomNode | undefined, ms: number): void => {
@@ -299,8 +312,15 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         console.log(`[v2] combat playerHit damage=${damage} hp=${playerHp}`);
         if (playerHp <= 0) {
             playerDead = true;
-            say("Ти загинув");
-            console.log("[v2] combat playerDead");
+            lives--;
+            if (lives <= 0) {
+                lives = PLAYER_STATS.lives;
+                score = 0;
+                say("Гра закінчена");
+            } else {
+                say("Ти загинув");
+            }
+            console.log(`[v2] combat playerDead lives=${lives}`);
             setTimeout(resetWorld, 2000);
         }
         showStats();
@@ -405,6 +425,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         itemActive[i] = 0;
         const type = ITEMS[i].type;
         collected[type] = (collected[type] ?? 0) + 1;
+        score += ITEM_TYPES[type]?.score ?? 0;
         dirty = true;
         console.log(`[v2] action pickUp(${how}) item=${i} type=${type} dist=${dist.toFixed(2)} total=${collected[type]}`);
         if (type === "ammo") {
@@ -1207,7 +1228,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 yd += 360;
             }
             const opened = DOOR_CELLS.filter((_, i) => doorCellOpen[i]).map(d => `${d.col},${d.row}`).join(" ");
-            setHud2(`x ${camX.toFixed(2)}  z ${camZ.toFixed(2)}  yaw ${yd.toFixed(1)}  граней ${spanRes.count}  пул-переповн. ${overflow}  видимість: простори й портали  відкриті двері (col,row): ${opened || "-"}  спрайтів ${spanRes.spriteCount} (малюється ${itemUsed.reduce((x, y) => x + y, 0)})  призи: ${Object.entries(collected).map(([k, v]) => `${ITEM_TYPES[k]?.label ?? k} ${v}`).join(", ") || "-"} (у карті ${itemActive.reduce((a, b) => a + b, 0)})`);
+            setHud2(`x ${camX.toFixed(2)}  z ${camZ.toFixed(2)}  yaw ${yd.toFixed(1)}  граней ${spanRes.count}  пул-переповн. ${overflow}  видимість: простори й портали  відкриті двері (col,row): ${opened || "-"}  спрайтів ${spanRes.spriteCount} (малюється ${itemUsed.reduce((x, y) => x + y, 0)})  вороги ${enemyState.filter(e => e.mode !== "dead").length}/${ENEMIES.length}  призи: ${Object.entries(collected).map(([k, v]) => `${ITEM_TYPES[k]?.label ?? k} ${v}`).join(", ") || "-"} (у карті ${itemActive.reduce((a, b) => a + b, 0)})`);
         }
 
         framesThisSec++;
@@ -1386,11 +1407,30 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 font="font:LargeSystemFont"
                 text={actionMsg()}
                 horizAlign="center"
-                translation={[0, SCREEN_HEIGHT - 120]}
+                translation={[0, SCREEN_HEIGHT - STATUS_BAR.height - 70]}
                 width={SCREEN_WIDTH}
                 height={60}
             />
-            <label color="0xFF66FF66" font="font:LargeSystemFont" text={stats()} translation={[40, SCREEN_HEIGHT - 70]} width={1200} height={50} />
+            <poster uri={`${ARTS_BASE_URL}${STATUS_BAR.uri}?v=${ASSET_VERSION}`} width={STATUS_BAR.width} height={STATUS_BAR.height} translation={[0, SCREEN_HEIGHT - STATUS_BAR.height]} />
+            {(
+                [
+                    ["floor", vFloor],
+                    ["score", vScore],
+                    ["lives", vLives],
+                    ["health", vHealth],
+                    ["ammo", vAmmo]
+                ] as const
+            ).map(([k, v]) => (
+                <label
+                    color={k === "health" ? hpColor() : STATUS_BAR.color}
+                    font={<font uri={STATUS_BAR.font} size={STATUS_BAR.fontSize} />}
+                    text={v()}
+                    horizAlign="center"
+                    translation={[STATUS_BAR.fields[k].cx - STATUS_BAR.fields[k].w / 2, SCREEN_HEIGHT - STATUS_BAR.height + STATUS_BAR.valueTop]}
+                    width={STATUS_BAR.fields[k].w}
+                    height={60}
+                />
+            ))}
             <label color="0xFFFFFFFF" font="font:MediumSystemFont" text={hud()} translation={[40, 30]} width={1250} height={50} />
             <label color="0xFFFFEE88" font="font:SmallSystemFont" text={hud2()} translation={[40, 66]} width={1250} height={40} />
         </group>

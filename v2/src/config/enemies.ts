@@ -80,6 +80,7 @@ export const ENEMY_AI = {
 export const PLAYER_STATS = {
     hp: 100,
     ammo: 24,
+    lives: 3,
     ammoPerPickup: 12, // скільки патронів дає приз «ammo»
     healPerMedkit: 30,
     playerDamage: 1, // урон по ворогу за влучання (hp ворога в ENEMY_TYPES)
