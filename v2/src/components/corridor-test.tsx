@@ -40,6 +40,8 @@ import {
 import { ACTION_MESSAGE_MS, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
 import type { HoldAction, PressAction } from "../config/controls";
 import { moveWithCollision } from "../map/collision";
+import { spanVisibleSpaces } from "../map/portals";
+import { buildSpaces, spaceAt } from "../map/spaces";
 import { buildFaceGeom, makeSpanResult, MAX_IV, spanVisible } from "../map/spans";
 import { loadMap } from "../map/load";
 import type { CompiledMap } from "../map/types";
@@ -91,6 +93,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     const DOORS = D.findDoors();
     const GEOM = buildFaceGeom(LEVEL); // геометрія граней для буфера перекриття (spans)
     const spanRes = makeSpanResult(GEOM.count);
+    const SPACES = buildSpaces(LEVEL, MAP.origin, GEOM); // простори й портали: кандидати лише з простору камери та видимих крізь портали
     const FACE_WALL: number[] = []; // грань -> індекс стіни
     const FACE_POS: number[] = []; // грань -> номер комірки в стіні
     WALLS.forEach((w, wi) => {
@@ -456,7 +459,13 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
         overflow = 0;
         const tC = Date.now();
-        spanVisible(GEOM, camX, camZ, yaw, { cx: CX, fov: FOV, width: SCREEN_WIDTH, near: NEAR_PLANE, maxDist: VIS_MAX_DIST, minPx: 1, hidden: doorOpen }, spanRes);
+        const spanOpts = { cx: CX, fov: FOV, width: SCREEN_WIDTH, near: NEAR_PLANE, maxDist: VIS_MAX_DIST, minPx: 1, hidden: doorOpen };
+        const camSpace = spaceAt(SPACES, camX, camZ);
+        if (camSpace >= 0) {
+            spanVisibleSpaces(GEOM, SPACES, camSpace, camX, camZ, yaw, spanOpts, spanRes);
+        } else {
+            spanVisible(GEOM, camX, camZ, yaw, spanOpts, spanRes); // камера поза прохідною коміркою: повний перебір
+        }
         tCast += Date.now() - tC;
         // грані, що були видимі, а тепер ні: скинути рівень (гістерезис діє лише для постійно видимих)
         seen.fill(0);
@@ -552,7 +561,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 yd += 360;
             }
             const opened = DOOR_CELLS.filter((_, i) => doorCellOpen[i]).map(d => `${d.col},${d.row}`).join(" ");
-            setHud2(`x ${camX.toFixed(2)}  z ${camZ.toFixed(2)}  yaw ${yd.toFixed(1)}  граней ${spanRes.count}  пул-переповн. ${overflow}  видимість: буфер перекриття  відкриті двері (col,row): ${opened || "-"}`);
+            setHud2(`x ${camX.toFixed(2)}  z ${camZ.toFixed(2)}  yaw ${yd.toFixed(1)}  граней ${spanRes.count}  пул-переповн. ${overflow}  видимість: простори й портали  відкриті двері (col,row): ${opened || "-"}`);
         }
 
         framesThisSec++;
