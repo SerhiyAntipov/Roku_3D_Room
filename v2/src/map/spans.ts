@@ -1,0 +1,239 @@
+// ПРОТОТИП: точна видимість стін одновимірним буфером перекриття (як solid-seg clipping у Doom).
+// Грані (одинична довжина, вертикальні, однієї висоти) відсортовані від ближньої до дальньої; кожна проектується в інтервал
+// екранних x, від нього віднімаються вже закриті ближчими гранями інтервали. Що лишилось видимим, те й малюється.
+// Без променів, без евристик, без шарів: на екрані кожен x належить рівно одній грані, тож порядок малювання не потрібен.
+
+import type { CompiledLevel } from "./types";
+
+export interface FaceGeom {
+    count: number;
+    ax: Float64Array;
+    az: Float64Array;
+    bx: Float64Array;
+    bz: Float64Array;
+    mx: Float64Array; // центр грані
+    mz: Float64Array;
+    nx: Int8Array;
+    nz: Int8Array;
+}
+
+/** Геометрія граней у тому ж порядку, що й buildFaceIndex (стіни за порядком, комірки від A до B). */
+export function buildFaceGeom(level: CompiledLevel): FaceGeom {
+    let n = 0;
+    for (const w of level.walls) {
+        n += w.cells;
+    }
+    const g: FaceGeom = {
+        count: n,
+        ax: new Float64Array(n),
+        az: new Float64Array(n),
+        bx: new Float64Array(n),
+        bz: new Float64Array(n),
+        mx: new Float64Array(n),
+        mz: new Float64Array(n),
+        nx: new Int8Array(n),
+        nz: new Int8Array(n)
+    };
+    let i = 0;
+    for (const w of level.walls) {
+        for (let c = 0; c < w.cells; c++, i++) {
+            const t0 = c / w.cells;
+            const t1 = (c + 1) / w.cells;
+            g.ax[i] = w.ax + (w.bx - w.ax) * t0;
+            g.az[i] = w.az + (w.bz - w.az) * t0;
+            g.bx[i] = w.ax + (w.bx - w.ax) * t1;
+            g.bz[i] = w.az + (w.bz - w.az) * t1;
+            g.mx[i] = (g.ax[i] + g.bx[i]) / 2;
+            g.mz[i] = (g.az[i] + g.bz[i]) / 2;
+            g.nx[i] = Math.round(w.nx);
+            g.nz[i] = Math.round(w.nz);
+        }
+    }
+    return g;
+}
+
+export interface SpanOptions {
+    /** Півширина екрана у пікселях і фокус (px), як у рендері: sx = CX + x / z * fov. */
+    cx: number;
+    fov: number;
+    width: number;
+    near: number;
+    maxDist: number;
+    /** Мінімальна видима ширина, px, щоб грань вважалась видимою. */
+    minPx?: number;
+    /** Грані, які не існують зараз (відкриті двері). */
+    hidden?: (face: number) => boolean;
+}
+
+export interface SpanResult {
+    /** Видимі грані від ближньої до дальньої. */
+    faces: Int32Array;
+    count: number;
+    /** Екранний інтервал грані (повний, до обрізання екраном) і видима ширина. */
+    sx0: Float32Array;
+    sx1: Float32Array;
+    visPx: Float32Array;
+}
+
+export function makeSpanResult(n: number): SpanResult {
+    return { faces: new Int32Array(n), count: 0, sx0: new Float32Array(n), sx1: new Float32Array(n), visPx: new Float32Array(n) };
+}
+
+// робочі буфери (без виділення пам'яті щокадру)
+let candIdx = new Int32Array(0);
+let candDist = new Float64Array(0);
+let candA = new Float64Array(0);
+let candB = new Float64Array(0);
+const COV_MAX = 256;
+const cov = new Float64Array(COV_MAX * 2);
+const covTmp = new Float64Array(COV_MAX * 2);
+
+export function spanVisible(g: FaceGeom, camX: number, camZ: number, yaw: number, o: SpanOptions, out: SpanResult): void {
+    if (candIdx.length < g.count) {
+        candIdx = new Int32Array(g.count);
+        candDist = new Float64Array(g.count);
+        candA = new Float64Array(g.count);
+        candB = new Float64Array(g.count);
+    }
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    const minPx = o.minPx ?? 1;
+    const maxD2 = o.maxDist * o.maxDist;
+    const W = o.width;
+    let nc = 0;
+    // 1. кандидати: звернені до камери, у межах відстані, проєкція перетинає екран
+    for (let f = 0; f < g.count; f++) {
+        const vx = camX - g.mx[f];
+        const vz = camZ - g.mz[f];
+        if (vx * g.nx[f] + vz * g.nz[f] <= 0) {
+            continue; // задня сторона
+        }
+        const d2 = vx * vx + vz * vz;
+        if (d2 > maxD2) {
+            continue;
+        }
+        if (o.hidden !== undefined && o.hidden(f)) {
+            continue;
+        }
+        let dax = g.ax[f] - camX;
+        let daz = g.az[f] - camZ;
+        let dbx = g.bx[f] - camX;
+        let dbz = g.bz[f] - camZ;
+        let xa = dax * cy - daz * sy;
+        let za = dax * sy + daz * cy;
+        let xb = dbx * cy - dbz * sy;
+        let zb = dbx * sy + dbz * cy;
+        if (za < o.near && zb < o.near) {
+            continue;
+        }
+        if (za < o.near) {
+            const t = (o.near - za) / (zb - za);
+            xa += (xb - xa) * t;
+            za = o.near;
+        } else if (zb < o.near) {
+            const t = (o.near - zb) / (za - zb);
+            xb = xb + (xa - xb) * t;
+            zb = o.near;
+        }
+        const sa = o.cx + (xa / za) * o.fov;
+        const sb = o.cx + (xb / zb) * o.fov;
+        const lo = Math.min(sa, sb);
+        const hi = Math.max(sa, sb);
+        if (hi <= 0 || lo >= W || hi - lo < 1e-6) {
+            continue;
+        }
+        candIdx[nc] = f;
+        candDist[nc] = d2;
+        candA[nc] = lo;
+        candB[nc] = hi;
+        nc++;
+    }
+    // 2. сортування вставками за відстанню (кандидатів небагато; майже відсортовано не буває, але n мале)
+    for (let i = 1; i < nc; i++) {
+        const fi = candIdx[i];
+        const di = candDist[i];
+        const ai = candA[i];
+        const bi = candB[i];
+        let j = i - 1;
+        while (j >= 0 && candDist[j] > di) {
+            candIdx[j + 1] = candIdx[j];
+            candDist[j + 1] = candDist[j];
+            candA[j + 1] = candA[j];
+            candB[j + 1] = candB[j];
+            j--;
+        }
+        candIdx[j + 1] = fi;
+        candDist[j + 1] = di;
+        candA[j + 1] = ai;
+        candB[j + 1] = bi;
+    }
+    // 3. від ближньої до дальньої: віднімаємо закрите, додаємо до закритого
+    let nk = 0; // кількість закритих інтервалів
+    let covered = 0;
+    out.count = 0;
+    for (let i = 0; i < nc && covered < W - 1e-6; i++) {
+        const a = Math.max(0, candA[i]);
+        const b = Math.min(W, candB[i]);
+        // видима довжина = b - a мінус перетин із закритими
+        let vis = b - a;
+        for (let k = 0; k < nk; k++) {
+            const s = cov[2 * k];
+            const e = cov[2 * k + 1];
+            if (e <= a) {
+                continue;
+            }
+            if (s >= b) {
+                break;
+            }
+            vis -= Math.min(b, e) - Math.max(a, s);
+        }
+        if (vis >= minPx) {
+            const r = out.count++;
+            out.faces[r] = candIdx[i];
+            out.sx0[r] = candA[i];
+            out.sx1[r] = candB[i];
+            out.visPx[r] = vis;
+        }
+        if (vis > 1e-6) {
+            // злиття [a, b] у закриті інтервали
+            let m = 0;
+            let ns = a;
+            let ne = b;
+            let placed = false;
+            for (let k = 0; k < nk; k++) {
+                const s = cov[2 * k];
+                const e = cov[2 * k + 1];
+                if (e < ns) {
+                    covTmp[2 * m] = s;
+                    covTmp[2 * m + 1] = e;
+                    m++;
+                } else if (s > ne) {
+                    if (!placed) {
+                        covTmp[2 * m] = ns;
+                        covTmp[2 * m + 1] = ne;
+                        m++;
+                        placed = true;
+                    }
+                    covTmp[2 * m] = s;
+                    covTmp[2 * m + 1] = e;
+                    m++;
+                } else {
+                    ns = Math.min(ns, s);
+                    ne = Math.max(ne, e);
+                }
+            }
+            if (!placed) {
+                covTmp[2 * m] = ns;
+                covTmp[2 * m + 1] = ne;
+                m++;
+            }
+            nk = Math.min(m, COV_MAX);
+            covered = 0;
+            for (let k = 0; k < nk; k++) {
+                cov[2 * k] = covTmp[2 * k];
+                cov[2 * k + 1] = covTmp[2 * k + 1];
+                covered += cov[2 * k + 1] - cov[2 * k];
+            }
+        }
+    }
+}

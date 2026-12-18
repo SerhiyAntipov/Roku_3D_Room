@@ -40,8 +40,7 @@ import {
 import { ACTION_MESSAGE_MS, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
 import type { HoldAction, PressAction } from "../config/controls";
 import { moveWithCollision } from "../map/collision";
-import { buildFaceIndex, castVisibleFaces } from "../map/visibility";
-import type { FaceList } from "../map/visibility";
+import { buildFaceGeom, makeSpanResult, spanVisible } from "../map/spans";
 import { loadMap } from "../map/load";
 import type { CompiledMap } from "../map/types";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
@@ -67,9 +66,7 @@ interface Cell {
     name: string; // набір текстур
     isDoor: boolean;
 }
-const VIS_RAYS = 120; // променів видимості по ширині екрана
 const VIS_MAX_DIST = 60; // найдальша видима відстань, комірки
-const VIS_REFINE_DEPTH = 0; // адаптивне ущільнення променів (0 = вимкнено): гасить дірки, але дорого на пристрої
 const levelUri = (name: string, level: number, k: number): string => {
     const l = LEVELS[level];
     if (l.n === 1) {
@@ -92,7 +89,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     });
     const NCELLS = CELLS.length;
     const DOORS = D.findDoors();
-    const FACES = buildFaceIndex(LEVEL);
+    const GEOM = buildFaceGeom(LEVEL); // геометрія граней для буфера перекриття (spans)
+    const spanRes = makeSpanResult(GEOM.count);
     const FACE_WALL: number[] = []; // грань -> індекс стіни
     const FACE_POS: number[] = []; // грань -> номер комірки в стіні
     WALLS.forEach((w, wi) => {
@@ -114,14 +112,13 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     });
     const FACES_WITH_NAME: number[] = NAMES.map((_, i) => CELL_NAME.filter(x => x === i).length);
     const capOf = (ni: number, L: number): number => Math.min(POOL_CAP_FACES[L], FACES_WITH_NAME[ni]);
-    const isDoorName = (ni: number): boolean => NAMES[ni].startsWith("door");
+    // Порядок груп у дереві: від грубих рівнів до тонких. Видимі грані не перекриваються на екрані (буфер перекриття), тож порядок
+    // важливий лише для межових смуг; слоти заповнюються від дальньої грані до ближньої.
     const POOL_ORDER: { ni: number; L: number }[] = [];
-    for (const doors of [true, false]) {
-        for (let L = NL - 1; L >= 0; L--) {
-            for (let ni = 0; ni < NAMES.length; ni++) {
-                if (isDoorName(ni) === doors && capOf(ni, L) > 0) {
-                    POOL_ORDER.push({ ni, L });
-                }
+    for (let L = NL - 1; L >= 0; L--) {
+        for (let ni = 0; ni < NAMES.length; ni++) {
+            if (capOf(ni, L) > 0) {
+                POOL_ORDER.push({ ni, L });
             }
         }
     }
@@ -134,11 +131,9 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     const usedNow: number[][] = NAMES.map(() => new Array(NL).fill(0)); // зайнято слотів у цьому кадрі
     const usedPrev: number[][] = NAMES.map(() => new Array(NL).fill(0)); // у попередньому
     let overflow = 0; // граней, що не вмістились у пул (рахується за кадр)
-    const faceList: FaceList = { items: new Int32Array(FACES.count), count: 0 }; // видимі в цьому кадрі
-    const prevFaces = new Int32Array(FACES.count); // видимі в попередньому (для скидання рівня деталізації)
+    const prevFaces = new Int32Array(GEOM.count); // видимі в попередньому кадрі (для скидання рівня деталізації)
     let prevCount = 0;
-    const faceDist = new Float32Array(FACES.count); // квадрат відстані до центру грані (для сортування)
-    const visible = new Uint8Array(FACES.count); // грані, що видно променями (кожен кадр)
+    const seen = new Uint8Array(GEOM.count); // грані, видимі в цьому кадрі
     const cur: number[] = new Array(NCELLS).fill(-1); // поточний рівень комірки, -1 = прихована
     const [hud, setHud] = createSignal("FPS -");
     const [hud2, setHud2] = createSignal(""); // другий рядок: точна поза й службові дані для відтворення помилок
@@ -333,15 +328,26 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     };
 
     /** Малює комірку на рівні `level` (межі рівномірні за світовою довжиною). */
-    const drawCell = (ci: number, level: number, x0: number, z0: number, x1: number, z1: number): void => {
-        const n = LEVELS[level].n;
+    const drawCell = (ci: number, wantLevel: number, x0: number, z0: number, x1: number, z1: number): void => {
         const ni = CELL_NAME[ci];
+        // Якщо пул потрібного рівня повний, грань падає на грубіший рівень, потім на тонший; викидається лише без місця взагалі
+        let level = wantLevel;
+        while (level < NL && usedNow[ni][level] >= capOf(ni, level)) {
+            level++;
+        }
+        if (level >= NL) {
+            level = wantLevel - 1;
+            while (level >= 0 && usedNow[ni][level] >= capOf(ni, level)) {
+                level--;
+            }
+            if (level < 0) {
+                overflow++;
+                return;
+            }
+        }
+        const n = LEVELS[level].n;
         const slot = usedNow[ni][level];
         const cap = capOf(ni, level);
-        if (slot >= cap) {
-            overflow++;
-            return;
-        }
         usedNow[ni][level] = slot + 1;
         const nd = nodes[ni][level];
         const sh = shown[ni][level];
@@ -434,38 +440,23 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
         overflow = 0;
         const tC = Date.now();
-        castVisibleFaces(LEVEL, MAP.origin, FACES, camX, camZ, yaw, { rays: VIS_RAYS, halfTan: SCREEN_WIDTH / 2 / FOV, maxDist: VIS_MAX_DIST, refineDepth: VIS_REFINE_DEPTH, isDoorOpen: isDoorOpenAt }, visible, faceList);
+        spanVisible(GEOM, camX, camZ, yaw, { cx: CX, fov: FOV, width: SCREEN_WIDTH, near: NEAR_PLANE, maxDist: VIS_MAX_DIST, minPx: 1, hidden: doorOpen }, spanRes);
         tCast += Date.now() - tC;
         // грані, що були видимі, а тепер ні: скинути рівень (гістерезис діє лише для постійно видимих)
+        seen.fill(0);
+        for (let i = 0; i < spanRes.count; i++) {
+            seen[spanRes.faces[i]] = 1;
+        }
         for (let i = 0; i < prevCount; i++) {
-            if (visible[prevFaces[i]] === 0) {
+            if (seen[prevFaces[i]] === 0) {
                 cur[prevFaces[i]] = -1;
             }
         }
-        // видимі грані від дальньої до ближньої (відстань до центру грані): слоти пулу заповнюються в цьому порядку,
-        // тож у дереві пізніший вузол (ближча грань) малюється поверх
-        const nf = faceList.count;
-        for (let fi = 0; fi < nf; fi++) {
-            const f = faceList.items[fi];
-            const w = WALLS[FACE_WALL[f]];
-            const t = (FACE_POS[f] + 0.5) / w.cells;
-            const ddx = w.ax + (w.bx - w.ax) * t - camX;
-            const ddz = w.az + (w.bz - w.az) * t - camZ;
-            faceDist[f] = ddx * ddx + ddz * ddz;
-        }
-        for (let a = 1; a < nf; a++) {
-            const v = faceList.items[a];
-            const dv = faceDist[v];
-            let b = a - 1;
-            while (b >= 0 && faceDist[faceList.items[b]] < dv) {
-                faceList.items[b + 1] = faceList.items[b];
-                b--;
-            }
-            faceList.items[b + 1] = v;
-        }
-        for (let fi = 0; fi < faceList.count; fi++) {
-            const ci = faceList.items[fi];
+        // від дальньої грані до ближньої (spans повертає від ближньої): слоти пулу заповнюються в цьому порядку
+        for (let fi = spanRes.count - 1; fi >= 0; fi--) {
+            const ci = spanRes.faces[fi];
             prevFaces[fi] = ci;
+            prevFaces[spanRes.count - 1 - fi] = ci;
             {
                 const w = WALLS[FACE_WALL[ci]];
                 const c = FACE_POS[ci];
@@ -520,7 +511,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 drawCell(ci, desired, x0, z0, x1, z1);
             }
         }
-        prevCount = faceList.count;
+        prevCount = spanRes.count;
         }
         if (!idle) {
             for (let ni = 0; ni < NAMES.length; ni++) {
@@ -545,7 +536,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 yd += 360;
             }
             const opened = DOOR_CELLS.filter((_, i) => doorCellOpen[i]).map(d => `${d.col},${d.row}`).join(" ");
-            setHud2(`x ${camX.toFixed(2)}  z ${camZ.toFixed(2)}  yaw ${yd.toFixed(1)}  граней ${faceList.count}  пул-переповн. ${overflow}  променів ${VIS_RAYS}  відкриті двері (col,row): ${opened || "-"}`);
+            setHud2(`x ${camX.toFixed(2)}  z ${camZ.toFixed(2)}  yaw ${yd.toFixed(1)}  граней ${spanRes.count}  пул-переповн. ${overflow}  видимість: буфер перекриття  відкриті двері (col,row): ${opened || "-"}`);
         }
 
         framesThisSec++;
