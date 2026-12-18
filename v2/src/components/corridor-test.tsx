@@ -29,7 +29,6 @@ import {
     ROOM_HEIGHT_WORLD,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
-    SEAM_OVERLAP_PX,
     STEP_HYST,
     STEP_MAX_PX,
     UI_SCALE,
@@ -143,6 +142,11 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     // індекс вузла в пулі [назва][рівень]: k * cap + слот
     const nodes: (DomNode | undefined)[][][] = NAMES.map((_, ni) => LEVELS.map((l, L) => new Array(l.n * capOf(ni, L)).fill(undefined)));
     const shown: boolean[][][] = NAMES.map((_, ni) => LEVELS.map((l, L) => new Array(l.n * capOf(ni, L)).fill(false))); // збігається з visible={false} у JSX
+    // кеш останніх записаних значень вузла (x, y, ширина, висота): однакові значення не пишемо (запис поля ≈ виклик у рендер)
+    const NO_VAL = -99999;
+    const lastVals: Int32Array[][] = NAMES.map((_, ni) => LEVELS.map((l, L) => new Int32Array(l.n * capOf(ni, L) * 4).fill(NO_VAL)));
+    let writes = 0; // записів полів за секунду
+    let skips = 0; // пропущених (значення не змінилось)
     const usedNow: number[][] = NAMES.map(() => new Array(NL).fill(0)); // зайнято слотів у цьому кадрі
     const usedPrev: number[][] = NAMES.map(() => new Array(NL).fill(0)); // у попередньому
     let overflow = 0; // граней, що не вмістились у пул (рахується за кадр)
@@ -416,15 +420,18 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             if (k > 0) {
                 const si = (k - 1) * cap + slot;
                 const node = nd[si] as DomNode;
+                // Цілі піксельні межі смуги: сусідні смуги стикаються без щілин і накладань
+                const strL = Math.round(prevLeft);
+                const strR = Math.round(left);
                 // Видима частина смуги: найбільший перетин із видимими підінтервалами грані (що закрито ближчими, не малюється)
                 let vl = 0;
                 let vr = 0;
-                if (ok && prevOk && left > prevLeft) {
-                    let best = 0.5;
+                if (ok && prevOk && strR > strL) {
+                    let best = 0.99;
                     const ivBase = sr * MAX_IV;
                     for (let q = 0; q < spanRes.ivCount[sr]; q++) {
-                        const lo = Math.max(spanRes.ivS[ivBase + q], prevLeft);
-                        const hi = Math.min(spanRes.ivE[ivBase + q], left);
+                        const lo = Math.max(Math.round(spanRes.ivS[ivBase + q]), strL);
+                        const hi = Math.min(Math.round(spanRes.ivE[ivBase + q]), strR);
                         if (hi - lo > best) {
                             best = hi - lo;
                             vl = lo;
@@ -437,11 +444,34 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                         setProp(node, "visible", true);
                         sh[si] = true;
                     }
-                    const h = (FOV * ROOM_HEIGHT_WORLD * WALL_CELL) / ((prevZ + sz) / 2);
-                    // шов закриваємо надлишком лише з правого боку незрізаної смуги; зрізана по межі ближньої грані не вилазить на неї
-                    setProp(node, "width", vr - vl + (vr >= left - 1e-3 ? SEAM_OVERLAP_PX : 0));
-                    setProp(node, "height", h);
-                    setProp(node, "translation", [vl, CY - h / 2]);
+                    const hI = Math.round((FOV * ROOM_HEIGHT_WORLD * WALL_CELL) / ((prevZ + sz) / 2));
+                    const yI = Math.round(CY - hI / 2);
+                    // останню смугу грані (не зрізану ближньою) розширюємо на піксель вправо: закриває можливу щілину між гранями
+                    const wI = vr - vl + (k === n && vr === strR ? 1 : 0);
+                    const cv = lastVals[ni][level];
+                    const cb = si * 4;
+                    if (cv[cb + 2] !== wI) {
+                        cv[cb + 2] = wI;
+                        setProp(node, "width", wI);
+                        writes++;
+                    } else {
+                        skips++;
+                    }
+                    if (cv[cb + 3] !== hI) {
+                        cv[cb + 3] = hI;
+                        setProp(node, "height", hI);
+                        writes++;
+                    } else {
+                        skips++;
+                    }
+                    if (cv[cb] !== vl || cv[cb + 1] !== yI) {
+                        cv[cb] = vl;
+                        cv[cb + 1] = yI;
+                        setProp(node, "translation", [vl, yI]);
+                        writes++;
+                    } else {
+                        skips++;
+                    }
                     visibleCount++;
                 } else if (sh[si]) {
                     setProp(node, "visible", false);
@@ -658,7 +688,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
             setHud(`${auto ? "АВТО" : "РУЧНЕ"} (Play: авто/ручне, OK: постріл, Replay: двері/призи)  FPS ${framesThisSec}  x ${camX.toFixed(1)} z ${camZ.toFixed(1)}  yaw ${(yaw / DEG).toFixed(0)}  вузлів ${visibleCount}  комірок за рівнями(${LEVEL_STRIPS.join("/")}) ${lv}  карта ${MAP.name}: ${props.source}`);
-            console.log(`[v2] fps=${framesThisSec} setMs=${tSet} castMs=${tCast} maxWork=${maxWork} maxGap=${maxGap} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
+            console.log(`[v2] fps=${framesThisSec} setMs=${tSet} castMs=${tCast} maxWork=${maxWork} maxGap=${maxGap} writes=${writes} skips=${skips} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
             if (auto && tour !== undefined) {
                 lapFps.push(framesThisSec);
                 lapNodes.push(visibleCount);
@@ -669,6 +699,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             tCast = 0;
             maxWork = 0;
             maxGap = 0;
+            writes = 0;
+            skips = 0;
             secStart = now;
         }
         const workMs = Date.now() - now;
