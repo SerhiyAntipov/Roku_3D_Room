@@ -3,7 +3,7 @@ import bunker1 from "../data/bunker1.json";
 import { compileMap, isWalkableAt } from "../compile";
 import type { CompiledLevel, MapJson } from "../types";
 
-const KNOWN = ["brick", "testBL", "testTR", "door"];
+const KNOWN = ["brick", "testBL", "testTR", "door", "stone", "wood"];
 const res = compileMap(bunker1 as MapJson, { knownTextures: KNOWN });
 
 describe("bunker1: власна карта на два поверхи", () => {

@@ -6,7 +6,7 @@ import { buildSpaces, spaceAt } from "../spaces";
 import { buildFaceGeom } from "../spans";
 import type { CompiledMap, MapJson } from "../types";
 
-const K = ["brick", "testBL", "testTR", "door"];
+const K = ["brick", "testBL", "testTR", "door", "stone", "wood"];
 const load = (j: unknown): CompiledMap => compileMap(j as MapJson, { knownTextures: K }).map as CompiledMap;
 
 describe("простори bunker1", () => {

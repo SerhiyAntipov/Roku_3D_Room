@@ -3,7 +3,7 @@ import bunker1 from "../data/bunker1.json";
 import { loadMap } from "../load";
 import type { FetchLike } from "../load";
 
-const KNOWN = ["brick", "testBL", "testTR", "door"];
+const KNOWN = ["brick", "testBL", "testTR", "door", "stone", "wood"];
 const ok = (body: string): FetchLike => async () => ({ status: 200, ok: true, text: async () => body });
 
 describe("loadMap", () => {

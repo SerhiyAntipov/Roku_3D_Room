@@ -3,7 +3,7 @@
 Запуск:
     python -I -X utf8 tools/map_to_png.py <карта.json> <вихід.png> [--cell 24]
 Кожен поверх окремою картинкою: <вихід>_<імя поверху>.png.
-Умовні: сіра стіна (#), світло-синій проєм дверей з номером і червона лінія площини на межі edge, світла підлога, зелений старт зі стрілкою напрямку, сині сходи.
+Умовні: стіна кольором текстури (цегла червонувата, камінь сірий, дерево коричневе, орієнтири фіолетові), світло-синій проєм дверей з номером і червона лінія площини на межі edge, світла підлога, зелений старт зі стрілкою напрямку, сині сходи.
 """
 import argparse
 import json
@@ -37,6 +37,7 @@ COL = {
     "start": (60, 190, 90),
     "stairs": (70, 120, 220),
 }
+WALL_TINT = {"brick": (150, 78, 58), "stone": (120, 124, 132), "wood": (150, 100, 48), "testBL": COL["wall_alt"], "testTR": COL["wall_alt"]}
 out = Path(a.out)
 margin = 32
 
@@ -54,7 +55,7 @@ for lv in m["levels"]:
             ent = legend.get(ch, {})
             box = (x0, y0, x0 + cs, y0 + cs)
             if "wall" in ent:
-                tint = COL["wall_alt"] if ent["wall"] in ("testBL", "testTR") else COL["wall"]
+                tint = WALL_TINT.get(ent["wall"], COL["wall"])
                 d.rectangle(box, fill=tint)
             elif "door" in ent:
                 # клітинка дверей прохідна (проєм); площина дверей червона лінія на межі edge (N/S/E/W)

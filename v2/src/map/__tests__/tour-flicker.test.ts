@@ -8,7 +8,7 @@ import { buildTour } from "../tour";
 import { TOURS } from "../../config/tour";
 import type { CompiledMap, MapJson } from "../types";
 
-const map = compileMap(bunker1 as MapJson, { knownTextures: ["brick", "testBL", "testTR", "door"] }).map as CompiledMap;
+const map = compileMap(bunker1 as MapJson, { knownTextures: ["brick", "testBL", "testTR", "door", "stone", "wood"] }).map as CompiledMap;
 const lv = map.levels[0];
 const geom = buildFaceGeom(lv);
 const sp = buildSpaces(lv, map.origin, geom);

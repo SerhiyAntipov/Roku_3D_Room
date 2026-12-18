@@ -5,7 +5,7 @@ import { compileMap } from "../compile";
 import { buildFaceIndex, castVisibleFaces } from "../visibility";
 import type { CompiledMap, MapJson } from "../types";
 
-const KNOWN = ["brick", "testBL", "testTR", "door"];
+const KNOWN = ["brick", "testBL", "testTR", "door", "stone", "wood"];
 const corridor = compileMap(corridor1 as MapJson, { knownTextures: KNOWN }).map as CompiledMap;
 const bunker = compileMap(bunker1 as MapJson, { knownTextures: KNOWN }).map as CompiledMap;
 const OPTS = { rays: 120, halfTan: 640 / 700, maxDist: 80 };

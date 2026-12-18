@@ -5,7 +5,7 @@ import { compileMap } from "../compile";
 import { isClosedDoor, isSolidCell, moveWithCollision } from "../collision";
 import type { CompiledMap, MapJson } from "../types";
 
-const KNOWN = ["brick", "testBL", "testTR", "door"];
+const KNOWN = ["brick", "testBL", "testTR", "door", "stone", "wood"];
 const R = 0.25;
 
 const corridor = compileMap(corridor1 as MapJson, { knownTextures: KNOWN }).map as CompiledMap;

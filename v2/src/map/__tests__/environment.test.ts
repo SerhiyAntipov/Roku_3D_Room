@@ -33,7 +33,7 @@ describe("підлога й стеля: конфіг", () => {
 });
 
 describe("зони bunker1", () => {
-    const map = compileMap(bunker1 as MapJson, { knownTextures: ["brick", "testBL", "testTR", "door"] }).map as CompiledMap;
+    const map = compileMap(bunker1 as MapJson, { knownTextures: ["brick", "testBL", "testTR", "door", "stone", "wood"] }).map as CompiledMap;
     const lv = map.levels[0];
     const geom = buildFaceGeom(lv);
     const sp = buildSpaces(lv, map.origin, geom);

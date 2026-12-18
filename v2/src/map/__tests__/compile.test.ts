@@ -3,7 +3,7 @@ import corridor1 from "../data/corridor1.json";
 import { cellAt, compileMap, isWalkableAt } from "../compile";
 import type { CompiledLevel, MapJson } from "../types";
 
-const KNOWN = ["brick", "testBL", "testTR", "door"];
+const KNOWN = ["brick", "testBL", "testTR", "door", "stone", "wood"];
 
 const base = (rows: string[], extra: Partial<MapJson> = {}): MapJson => ({
     name: "t",
