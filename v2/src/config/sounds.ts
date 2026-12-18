@@ -22,7 +22,21 @@ export const SFX: Record<string, SfxDef> = {
     menuToggle: { files: ["menu-toggle"], volume: 45 }
 };
 
+/**
+ * Канали: SoundEffect грає до 4 звуків одночасно, музика (теж SoundEffect) займає один, лишається SFX_MAX_CHANNELS для ефектів.
+ * Коли всі зайняті, новий звук перебиває найстаріший (інакше Roku просто не зіграє новий: state=toomanysounds).
+ */
+export const SFX_MAX_CHANNELS = 3;
+/** Страховка: звук, що грає довше за це (с), вважається завершеним, навіть якщо Roku не прислав finished (найдовший звук ~3 с). */
+export const SFX_MAX_LEN_S = 4;
+
 export const SFX_BASE = "sound/wav/";
 export const SFX_HEARD_DIST = 14;
-/** Усі файли, для яких створюються вузли SoundEffect. */
+/**
+ * Roku тримає завантаженими не більше 10 звуків SoundEffect одночасно (новий витісняє найстаріший, play витісненого мовчить: state=notready).
+ * Музика займає один слот, тож постійно завантажені (по вузлу на файл) лише SFX_CORE: до 8 найчастіших і найчутливіших до затримки звуків.
+ * Решта звуків (SFX_CORE їх не містить) грає один спільний вузол: uri міняється перед відтворенням, звук стартує після завантаження (~0.1-0.3 с).
+ */
+export const SFX_CORE: string[] = ["pistol", "pickup", "ammo", "health", "door", "machine-gun", "enemy-pain", "player-pain-1"];
+/** Усі файли, які використовує SFX (для перевірки наявності на CDN). */
 export const SFX_FILES: string[] = Array.from(new Set(Object.values(SFX).flatMap(d => d.files)));

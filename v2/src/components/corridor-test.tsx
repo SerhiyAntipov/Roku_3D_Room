@@ -55,7 +55,7 @@ import { createEnemyState, hurtEnemy, lineOfSight, stepEnemy } from "../map/ai";
 import type { EnemyState } from "../map/ai";
 import { ENEMY_AI, ENEMY_CORPSE, ENEMY_DEATH_FRAMES, ENEMY_DEATH_FRAME_S, ENEMY_PAIN_FRAME, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
 import { MUSIC, STATUS_BAR } from "../config/hud";
-import { SFX, SFX_BASE, SFX_FILES, SFX_HEARD_DIST } from "../config/sounds";
+import { SFX, SFX_BASE, SFX_CORE, SFX_HEARD_DIST, SFX_MAX_CHANNELS, SFX_MAX_LEN_S } from "../config/sounds";
 import { AUTO_PICKUP_RANGE, ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
 
@@ -363,6 +363,55 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
 
     /** Звукові ефекти: вузли SoundEffect по файлах; подія з SFX, звук світу гасне з відстанню від камери. */
     const sfxNodes: Record<string, DomNode | undefined> = {};
+    const sfxVol: Record<string, number> = {};
+    const sfxPending: Record<string, number> = {}; // файл -> час спроби play, коли звук ще не був завантажений (грає, щойно завантажиться)
+    const sfxUrl = (file: string): string => `${ARTS_BASE_URL}${SFX_BASE}${file}.wav?v=${ASSET_VERSION}`;
+    let voiceNode: DomNode | undefined; // спільний вузол для рідкісних звуків поза SFX_CORE
+    let voiceFile = "";
+    let voiceReady = false;
+    let voiceWant = 0; // час запиту відтворення, поки звук вантажиться
+    let voiceVol = 50;
+    const sfxPlaying: Record<string, number> = {}; // ключ (файл або "~voice") -> час початку: звуки, що зараз грають (канали ефектів)
+    const sfxNodeOf = (key: string): DomNode | undefined => (key === "~voice" ? voiceNode : sfxNodes[key]);
+    /** Звільняє канал, якщо всі зайняті: зупиняє найстаріший звук (крім того, що збираємось запустити). */
+    const freeChannel = (except: string): void => {
+        const nowMs = Date.now();
+        for (const k of Object.keys(sfxPlaying)) {
+            if (nowMs - sfxPlaying[k] > SFX_MAX_LEN_S * 1000) {
+                delete sfxPlaying[k]; // finished не прийшов: канал вважаємо вільним
+            }
+        }
+        const keys = Object.keys(sfxPlaying).filter(k => k !== except);
+        if (keys.length >= SFX_MAX_CHANNELS) {
+            const oldest = keys.reduce((a, b) => (sfxPlaying[a] <= sfxPlaying[b] ? a : b));
+            const n = sfxNodeOf(oldest);
+            if (n !== undefined) {
+                setProp(n, "control", "stop");
+            }
+            delete sfxPlaying[oldest];
+        }
+    };
+    const playNode = (node: DomNode, vol: number, key: string): void => {
+        freeChannel(key);
+        sfxPlaying[key] = Date.now();
+        setProp(node, "volume", Math.round(vol));
+        setProp(node, "control", "stop");
+        setProp(node, "control", "play");
+    };
+    const playVoice = (file: string, vol: number): void => {
+        if (voiceNode === undefined) {
+            return;
+        }
+        voiceVol = vol;
+        if (voiceFile === file && voiceReady) {
+            playNode(voiceNode, vol, "~voice");
+            return;
+        }
+        voiceFile = file;
+        voiceReady = false;
+        voiceWant = Date.now();
+        setProp(voiceNode, "uri", sfxUrl(file));
+    };
     const playSfx = (event: string, wx?: number, wz?: number): void => {
         const def = SFX[event];
         if (def === undefined) {
@@ -375,11 +424,13 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 return;
             }
         }
-        const node = sfxNodes[def.files[Math.floor(Math.random() * def.files.length)]];
+        const file = def.files[Math.floor(Math.random() * def.files.length)];
+        const node = sfxNodes[file];
         if (node !== undefined) {
-            setProp(node, "volume", Math.round(vol));
-            setProp(node, "control", "stop");
-            setProp(node, "control", "play");
+            sfxVol[file] = vol;
+            playNode(node, vol, file);
+        } else {
+            playVoice(file, vol);
         }
     };
 
@@ -1498,7 +1549,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
             setHud(`${auto ? "АВТО" : "РУЧНЕ"} (Play: авто/ручне, OK: постріл, Replay: двері/призи)  FPS ${framesThisSec}  x ${camX.toFixed(1)} z ${camZ.toFixed(1)}  yaw ${(yaw / DEG).toFixed(0)}  вузлів ${visibleCount}  комірок за рівнями(${LEVEL_STRIPS.join("/")}) ${lv}  карта ${MAP.name}: ${props.source}`);
-            console.log(`[v2] fps=${framesThisSec} setMs=${tSet} castMs=${tCast} maxWork=${maxWork} maxGap=${maxGap} writes=${writes} skips=${skips} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
+            console.log(`[v2] sfxBusy=${Object.keys(sfxPlaying).length} fps=${framesThisSec} setMs=${tSet} castMs=${tCast} maxWork=${maxWork} maxGap=${maxGap} writes=${writes} skips=${skips} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
             if (auto && tour !== undefined) {
                 lapFps.push(framesThisSec);
                 lapNodes.push(visibleCount);
@@ -1674,15 +1725,60 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 width={SCREEN_WIDTH}
                 height={60}
             />
-            {SFX_FILES.map(file => (
+            {SFX_CORE.map(file => (
                 <soundEffect
                     ref={(n: DomNode) => {
                         sfxNodes[file] = n;
                     }}
-                    uri={`${ARTS_BASE_URL}${SFX_BASE}${file}.wav?v=${ASSET_VERSION}`}
+                    uri={sfxUrl(file)}
                     volume={50}
+                    onState={(st: string) => {
+                        if (st === "notready") {
+                            sfxPending[file] = Date.now(); // звук був витіснений: зіграє, щойно перезавантажиться
+                            delete sfxPlaying[file];
+                        } else if (st === "playing") {
+                            delete sfxPending[file];
+                        } else if (st === "finished" || st === "stopped") {
+                            delete sfxPlaying[file];
+                        } else if (st === "toomanysounds") {
+                            // Roku не знайшов каналу (музика + ефекти): звільняємо найстаріший і граємо вдруге
+                            delete sfxPlaying[file];
+                            const node = sfxNodes[file];
+                            if (node !== undefined) {
+                                playNode(node, sfxVol[file] ?? 50, file);
+                            }
+                        }
+                    }}
+                    onLoadStatus={(st: string) => {
+                        // звук був витіснений і перезавантажився: якщо його щойно просили зіграти, граємо зараз
+                        const node = sfxNodes[file];
+                        if (st === "ready" && node !== undefined && sfxPending[file] !== undefined && Date.now() - sfxPending[file] < 2000) {
+                            delete sfxPending[file];
+                            playNode(node, sfxVol[file] ?? 50, file);
+                        }
+                    }}
                 />
             ))}
+            <soundEffect
+                ref={(n: DomNode) => {
+                    voiceNode = n;
+                }}
+                volume={50}
+                onState={(st: string) => {
+                    if (st === "finished" || st === "stopped" || st === "notready") {
+                        delete sfxPlaying["~voice"];
+                    }
+                }}
+                onLoadStatus={(st: string) => {
+                    if (st === "ready") {
+                        voiceReady = true;
+                        if (voiceNode !== undefined && voiceWant > 0 && Date.now() - voiceWant < 2000) {
+                            voiceWant = 0;
+                            playNode(voiceNode, voiceVol, "~voice");
+                        }
+                    }
+                }}
+            />
             <soundEffect
                 ref={(n: DomNode) => {
                     musicNode = n;
