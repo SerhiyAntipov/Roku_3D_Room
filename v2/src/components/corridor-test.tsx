@@ -920,7 +920,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         [fi("idle"), 0.6],
         [fi(ENEMY_PAIN_FRAME), 0.35],
         ...ENEMY_DEATH_FRAMES.map((n): [number, number] => [fi(n), ENEMY_DEATH_FRAME_S]),
-        [fi("death7"), 2.0]
+        [fi("corpse"), 2.0]
     ];
     const DEMO_TOTAL = DEMO.reduce((a, d) => a + d[1], 0);
     const demoFrame = (nowMs: number, a: number): number => {
@@ -997,13 +997,15 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             const wPx = (FOV * ty.width * (finfo.canvasW / 128)) / zs; // масштаб однаковий для всіх кадрів: 128 px полотна = ty.width
             const hPx = (FOV * ty.height * (finfo.canvasH / 256)) / zs;
             const bobW = 0; // у кадрах ходьби власне погойдування намальоване
-            const yFloor = CY + (FOV * CAM_H) / zs - (bobW * FOV) / zs;
+            const yFloor = CY + (FOV * CAM_H) / Math.max(NEAR_PLANE + 0.01, zs - Math.min(finfo.nearOffset, zs * 0.5)) - (bobW * FOV) / zs;
             const decal = finfo.decal;
             // лежачий труп: декаль на підлозі з перспективою (ширина 1/z, глибина 1/z²), стоячі кадри: білборд
             const dRect = decal ? floorDecalRect(zs, sxc, ENEMY_DECAL.width, ENEMY_DECAL.depth, CAM_H, FOV, CY, NEAR_PLANE) : undefined;
             const wDraw = dRect !== undefined ? dRect.width : wPx;
-            const top = dRect !== undefined ? Math.round(dRect.top) : Math.round(yFloor - ENEMY_BASE_ROW * hPx);
-            const hI = dRect !== undefined ? Math.round(dRect.height) : Math.round(hPx);
+            // декаль: не тоншою за minTilt від природної висоти, ближній край (низ) лишається на місці
+            const dH = dRect !== undefined ? Math.max(dRect.height, dRect.width * (finfo.canvasH / finfo.canvasW) * ENEMY_DECAL.minTilt) : 0;
+            const top = dRect !== undefined ? Math.round(dRect.top + dRect.height - dH) : Math.round(yFloor - ENEMY_BASE_ROW * hPx);
+            const hI = dRect !== undefined ? Math.round(dH) : Math.round(hPx);
             // тінь на підлозі під ногами (для декалі не потрібна)
             const sNode = decal ? undefined : enemyShadowNodes[t][slot];
             if (decal && enemyShadowShown[t][slot] && enemyShadowNodes[t][slot] !== undefined) {

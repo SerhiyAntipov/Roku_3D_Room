@@ -29,6 +29,7 @@ ap.add_argument("--scale", type=float, default=None, help="масштаб (за 
 ap.add_argument("--names", default=None, help="імена кадрів листа по порядку через кому (- = пропустити), напр. idle,pain,death1,...; за замовчуванням <prefix><індекс>")
 ap.add_argument("--rowh", type=int, default=300, help="висота ряду листа для впорядкування постатей (px)")
 ap.add_argument("--count", type=int, default=10, help="очікувана кількість постатей")
+ap.add_argument("--corpse-from", default=None, help="ім'я кадру, з якого зробити кадр corpse для декалі на підлозі: обрізка по тілу на полотні 256x96 (без зміни масштабу)")
 ap.add_argument("--derive", action="store_true", help="вивести відсутні кадри (idle, aim, shoot, pain, death, corpse) із walk0: лише для листа ходьби")
 a = ap.parse_args()
 
@@ -171,6 +172,17 @@ if a.derive:
     corpse.alpha_composite(body, (2, 64 - body.height // 2))
     frames["corpse"] = corpse
 
+
+if a.corpse_from:
+    src = frames[a.corpse_from]
+    body = src.crop(src.getchannel("A").getbbox())
+    if body.width > 256 or body.height > 96:
+        k = min(256 / body.width, 96 / body.height)
+        body = body.resize((max(1, round(body.width * k)), max(1, round(body.height * k))), Image.LANCZOS)
+    corpse = Image.new("RGBA", (256, 96), (0, 0, 0, 0))
+    corpse.alpha_composite(body, ((256 - body.width) // 2, (96 - body.height) // 2))
+    frames["corpse"] = corpse
+    print(f"corpse: тіло {body.width}x{body.height} px")
 
 enemies_dir = os.path.join(a.textures_dir, "enemies")
 STRIPS = 8

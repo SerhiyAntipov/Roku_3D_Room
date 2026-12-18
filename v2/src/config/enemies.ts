@@ -15,8 +15,8 @@ export const ENEMY_TYPES: Record<string, EnemyType> = {
 
 export const KNOWN_ENEMIES = Object.keys(ENEMY_TYPES);
 
-/** Кадри: індекс кадру = позиція в масиві. idle стоїть, pain влучання, walk0..walk9 цикл ходьби, shoot1..shoot9 стрільба (shoot3 і shoot5 це постріли зі спалахом), death1..death7 падіння (death7 лежить). */
-export const ENEMY_FRAMES = ["idle", "pain", "walk0", "walk1", "walk2", "walk3", "walk4", "walk5", "walk6", "walk7", "walk8", "walk9", "shoot1", "shoot2", "shoot3", "shoot4", "shoot5", "shoot6", "shoot7", "shoot8", "shoot9", "death1", "death2", "death3", "death4", "death5", "death6", "death7"] as const;
+/** Кадри: індекс кадру = позиція в масиві. idle стоїть, pain влучання, walk0..walk9 цикл ходьби, shoot1..shoot9 стрільба (shoot3 і shoot5 це постріли зі спалахом), death1..death6 падіння, corpse лежить (малюється декаллю на підлозі: арт збоку-зверху, 256x96). */
+export const ENEMY_FRAMES = ["idle", "pain", "walk0", "walk1", "walk2", "walk3", "walk4", "walk5", "walk6", "walk7", "walk8", "walk9", "shoot1", "shoot2", "shoot3", "shoot4", "shoot5", "shoot6", "shoot7", "shoot8", "shoot9", "death1", "death2", "death3", "death4", "death5", "death6", "corpse"] as const;
 export type EnemyFrame = (typeof ENEMY_FRAMES)[number];
 /** Індекси кадрів ходьби по порядку циклу. */
 export const ENEMY_WALK_FRAMES: number[] = ENEMY_FRAMES.map((n, i) => (n.startsWith("walk") ? i : -1)).filter(i => i >= 0);
@@ -27,8 +27,9 @@ export const ENEMY_SLOTS = 2; // скільки ворогів одного ти
 export const ENEMY_MAX_DIST = 30;
 export const ENEMY_BASE_ROW = 248 / 256;
 
+/** minTilt: найменша видима висота декалі від природної (ширина × висота/ширина полотна): справжня перспектива з низької камери стискає тіло в смужку, цей поріг лишає його читабельним. */
 /** Лежачий труп малюється декаллю на підлозі (арт згори, кадр 128x128) з перспективним стисненням: розміри в клітинках. */
-export const ENEMY_DECAL = { frame: -1, width: 1.5, depth: 1.0 };
+export const ENEMY_DECAL = { frame: ENEMY_FRAMES.indexOf("corpse"), width: 1.6, depth: 0.6, minTilt: 0.85 };
 
 /**
  * Розмір полотна кадру (px) і чи це декаль. Масштаб однаковий для всіх кадрів: 128 px полотна = ширина типу (ty.width), 256 px = висота типу (ty.height),
@@ -38,10 +39,18 @@ export interface EnemyFrameInfo {
     canvasW: number;
     canvasH: number;
     decal: boolean;
+    /** Лежачі кадри: низ тіла стоїть на ближній до камери межі тіла, а не в точці ворога: зсув низу спрайта до камери, клітинки. */
+    nearOffset: number;
 }
 
+/** Зсув низу до камери для кадрів падіння: що нижче лежить тіло, то далі від точки ворога його ближній край (ширина плечей ≈ 0.5 клітинки). */
+const ENEMY_LIE_NEAR: Record<string, number> = { death3: 0.1, death4: 0.2, death5: 0.3, death6: 0.4 };
+
 export const ENEMY_FRAME_INFO: EnemyFrameInfo[] = ENEMY_FRAMES.map(name => {
-    return { canvasW: name.startsWith("death") ? 256 : 128, canvasH: 256, decal: false };
+    if (name === "corpse") {
+        return { canvasW: 256, canvasH: 96, decal: true, nearOffset: 0 };
+    }
+    return { canvasW: name.startsWith("death") ? 256 : 128, canvasH: 256, decal: false, nearOffset: ENEMY_LIE_NEAR[name] ?? 0 };
 });
 
 /** Анімація стрільби: кадр і тривалість, с. Постріли (спалах) у shoot3 і shoot5. */
@@ -49,8 +58,8 @@ export const ENEMY_SHOOT_TIMELINE: { frame: (typeof ENEMY_FRAMES)[number]; dur: 
 export const ENEMY_WALK_FRAME_S = 0.09; // тривалість кадру ходьби
 export const ENEMY_STAND_FRAME = "idle" as const;
 export const ENEMY_PAIN_FRAME = "pain" as const;
-/** Падіння: death1..death7, кожен кадр deathFrameS секунд, останній лишається (труп). */
-export const ENEMY_DEATH_FRAMES = ["death1", "death2", "death3", "death4", "death5", "death6", "death7"] as const;
+/** Падіння: death1..death6 і corpse, кожен кадр deathFrameS секунд, останній лишається (труп). */
+export const ENEMY_DEATH_FRAMES = ["death1", "death2", "death3", "death4", "death5", "death6", "corpse"] as const;
 export const ENEMY_DEATH_FRAME_S = 0.12;
 
 const shotTimes: number[] = [];
