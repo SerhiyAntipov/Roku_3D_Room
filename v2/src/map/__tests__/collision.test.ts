@@ -135,3 +135,35 @@ describe("bunker1: прохід від старту крізь двері", () =
         expect(bad).toBe(0);
     });
 });
+
+describe("рухомі кола-перешкоди (вороги)", () => {
+    const walkC = (from: { x: number; z: number }, to: { x: number; z: number }, circles: { x: number; z: number; r: number }[]) =>
+        moveWithCollision(corridor.levels[0], corridor.origin, from, to, { radius: R, circles });
+
+    test("не можна підійти до центра ворога ближче за суму радіусів (0.75 + 0.25 = 1)", () => {
+        const enemy = { x: 0, z: 6, r: 0.75 };
+        const r = walkC({ x: 0, z: 3 }, { x: 0, z: 9 }, [enemy]);
+        expect(r.hit).toBe(true);
+        expect(Math.hypot(r.x - enemy.x, r.z - enemy.z)).toBeGreaterThanOrEqual(1 - 1e-6);
+        expect(r.z).toBeLessThanOrEqual(6 - 1 + 1e-6);
+    });
+
+    test("ковзає навколо кола: у широкому місці обходить, дистанція не менша за суму радіусів", () => {
+        const enemy = { x: 0, z: 6, r: 0.75 };
+        let pos = { x: -0.1, z: 4 };
+        let minD = Infinity;
+        for (let i = 0; i < 80; i++) {
+            const r = walkC(pos, { x: pos.x, z: pos.z + 0.1 }, [enemy]);
+            pos = { x: r.x, z: r.z };
+            minD = Math.min(minD, Math.hypot(pos.x - enemy.x, pos.z - enemy.z));
+        }
+        expect(minD).toBeGreaterThanOrEqual(1 - 1e-6);
+    });
+
+    test("без кіл рух як раніше; далекий ворог не заважає; гравець усередині кола виштовхується", () => {
+        expect(walkC({ x: 0, z: 3 }, { x: 0, z: 4 }, []).hit).toBe(false);
+        expect(walkC({ x: 0, z: 3 }, { x: 0, z: 4 }, [{ x: 0, z: 9, r: 0.75 }]).hit).toBe(false);
+        const r = walkC({ x: 0, z: 5.2 }, { x: 0, z: 5.3 }, [{ x: 0, z: 5, r: 0.75 }]); // вже всередині кола: виштовхується вздовж коридору
+        expect(Math.hypot(r.x, r.z - 5)).toBeGreaterThanOrEqual(1 - 1e-6);
+    });
+});

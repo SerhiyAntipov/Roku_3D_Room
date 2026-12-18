@@ -26,7 +26,10 @@ end sub
 ' Пульт: кожне натискання/відпускання передається в TS-вузол полем key = "<клавіша>:<1|0>:<лічильник>"
 function onKeyEvent(key as String, press as Boolean) as Boolean
     if m.v2 = invalid then return false
-    if key = "back" then return false ' вихід лишаємо системі
+    if key = "back"
+        ' Back виходить із застосунку (віддаємо системі), але коли відкрите меню налаштувань (вузол settings-menu у сцені), він іде в TS і закриває меню
+        if m.top.findNode("settings-menu") = invalid then return false
+    end if
     m.keySeq = m.keySeq + 1
     p = "0"
     if press then p = "1"

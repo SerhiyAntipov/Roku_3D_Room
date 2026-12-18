@@ -12,6 +12,15 @@ export interface CollisionOptions {
     isDoorOpen?: (col: number, row: number) => boolean;
     /** Найбільший крок руху між виштовхуваннями, комірки (за замовчуванням 0.1). */
     maxStep?: number;
+    /** Рухомі перешкоди-кола (вороги для гравця, гравець для ворога): коло не може ближче за radius + circle.r до центра перешкоди. */
+    circles?: { x: number; z: number; r: number }[];
+}
+
+/** Кола-перешкоди для руху: типи в одному місці. */
+export interface Circle {
+    x: number;
+    z: number;
+    r: number;
 }
 
 export interface Pos {
@@ -36,7 +45,7 @@ export function isClosedDoor(level: CompiledLevel, col: number, row: number, isD
 }
 
 /** Виштовхує коло з суцільних комірок поблизу; повертає нову позицію та чи були перетини. */
-function pushOut(level: CompiledLevel, origin: Pos, p: Pos, prev: Pos, r: number, isDoorOpen?: (c: number, r: number) => boolean): { pos: Pos; hit: boolean; clear: boolean } {
+function pushOut(level: CompiledLevel, origin: Pos, p: Pos, prev: Pos, r: number, isDoorOpen?: (c: number, r: number) => boolean, circles?: Circle[]): { pos: Pos; hit: boolean; clear: boolean } {
     let x = p.x;
     let z = p.z;
     let hit = false;
@@ -109,6 +118,31 @@ function pushOut(level: CompiledLevel, origin: Pos, p: Pos, prev: Pos, r: number
                 }
             }
         }
+        if (circles !== undefined) {
+            for (const c of circles) {
+                const dx = x - c.x;
+                const dz = z - c.z;
+                const need = r + c.r;
+                const d2 = dx * dx + dz * dz;
+                if (d2 >= need * need - 1e-12) {
+                    continue;
+                }
+                hit = true;
+                moved = true;
+                if (d2 > 1e-12) {
+                    const d = Math.sqrt(d2);
+                    x = c.x + (dx / d) * need;
+                    z = c.z + (dz / d) * need;
+                } else {
+                    // центри збіглися: виштовхуємо в бік, звідки прийшов рух
+                    const px = prev.x - c.x;
+                    const pz = prev.z - c.z;
+                    const pd = Math.hypot(px, pz);
+                    x = c.x + (pd > 1e-9 ? px / pd : 1) * need;
+                    z = c.z + (pd > 1e-9 ? pz / pd : 0) * need;
+                }
+            }
+        }
         if (!moved) {
             return { pos: { x, z }, hit, clear: true };
         }
@@ -121,7 +155,7 @@ function pushOut(level: CompiledLevel, origin: Pos, p: Pos, prev: Pos, r: number
  * Якщо виштовхнути не вдалось (затиснуто), повертається остання коректна позиція.
  */
 export function moveWithCollision(level: CompiledLevel, origin: Pos, from: Pos, to: Pos, options: CollisionOptions): { x: number; z: number; hit: boolean } {
-    const { radius, isDoorOpen } = options;
+    const { radius, isDoorOpen, circles } = options;
     const maxStep = options.maxStep ?? 0.1;
     const dx = to.x - from.x;
     const dz = to.z - from.z;
@@ -134,7 +168,7 @@ export function moveWithCollision(level: CompiledLevel, origin: Pos, from: Pos, 
     for (let i = 0; i < n; i++) {
         // крок від УЖЕ виштовхнутої позиції (не від початкової прямої), інакше виштовхування може вивести крізь стіну
         const next: Pos = { x: pos.x + sx, z: pos.z + sz };
-        const r = pushOut(level, origin, next, pos, radius, isDoorOpen);
+        const r = pushOut(level, origin, next, pos, radius, isDoorOpen, circles);
         if (!r.clear) {
             return { x: pos.x, z: pos.z, hit: true };
         }

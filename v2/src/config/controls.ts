@@ -76,8 +76,8 @@ export const AUTO_AIM = { enabled: true, weight: 0.5, maxAngleDeg: 10, maxDist: 
 
 /** Постріл: поки лише спалах і запис у лог (цілей немає). */
 export const SHOOT = {
-    flashMs: 90,
-    flashColor: "0xFFEE9988"
+    flashMs: 70,
+    flashColor: "0xFFE8A030" // спалах екрана при пострілі: ледь помітний (альфа 0x30 ≈ 19%), було 0xFFEE9988 (53%) і засвічувало екран
 };
 
 /** Скільки показувати повідомлення про дію на екрані, мс. */

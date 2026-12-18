@@ -7,12 +7,14 @@ export interface EnemyType {
     width: number;
     height: number;
     hp: number;
+    /** Радіус тіла, клітинки: гравець (радіус PLAYER.radiusCells) не може підійти до центра ворога ближче за bodyRadius + свій радіус (0.75 + 0.25 = 1 клітинка). Мертві не блокують. */
+    bodyRadius: number;
     /** Автоприцілювання для цього ворога: множник кута допомоги 0..1 (0 вимикає допомогу для нього; див. AUTO_AIM у controls.ts). */
     autoAim: number;
 }
 
 export const ENEMY_TYPES: Record<string, EnemyType> = {
-    soldier: { label: "солдат", width: 0.8, height: 1.6, hp: 3, autoAim: 1 }
+    soldier: { label: "soldier", width: 0.8, height: 1.6, hp: 3, bodyRadius: 0.75, autoAim: 1 }
 };
 
 export const KNOWN_ENEMIES = Object.keys(ENEMY_TYPES);
@@ -99,7 +101,7 @@ export const ENEMY_AI = {
  * fadeS: тривалість розчинення (альфа 1 -> 0), с; 0 = зникає миттєво.
  * minS: найраніше зникнення, с після смерті (діє для обох режимів): навіть якщо камера вже вийшла, тіло лежить не менше minS.
  */
-export const ENEMY_CORPSE: { mode: "leaveSpace" | "timer" | "never"; afterS: number; minS: number; fadeS: number } = { mode: "timer", afterS: 5, minS: 5, fadeS: 1.5 };
+export const ENEMY_CORPSE: { mode: "leaveSpace" | "timer" | "never"; afterS: number; minS: number; fadeS: number } = { mode: "timer", afterS: 8, minS: 5, fadeS: 1.5 };
 
 /**
  * Випадкова поява ворогів (див. doc/enemy-spawning.md). Режим "trickle": раз на випадковий інтервал, поки живих менше maxAlive, ворог з'являється поза полем зору

@@ -30,7 +30,7 @@ export interface WeaponDef {
 export const WEAPONS: WeaponDef[] = [
     {
         id: "pistol",
-        label: "Пістолет",
+        label: "Pistol",
         needsAmmo: true,
         frameW: 132,
         frameH: 189,
@@ -41,11 +41,11 @@ export const WEAPONS: WeaponDef[] = [
         damage: 1,
         sfx: "shoot",
         flash: true,
-        actionLabel: "Постріл"
+        actionLabel: "Shot"
     },
     {
         id: "knife",
-        label: "Ніж",
+        label: "Knife",
         needsAmmo: false,
         frameW: 135,
         frameH: 189,
@@ -56,7 +56,7 @@ export const WEAPONS: WeaponDef[] = [
         rangeCells: 1.2,
         sfx: "knife",
         flash: false,
-        actionLabel: "Удар"
+        actionLabel: "Strike"
     }
 ];
 

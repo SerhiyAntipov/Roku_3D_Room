@@ -7,7 +7,7 @@
 import type { DomNode } from "@roku-sdk/interfaces";
 import type { AnchorNodeDescriptor, AnchorNodeImplementation } from "@roku-sdk/rsg-ts";
 import { defineAnchorNode, FieldType } from "@roku-sdk/rsg-ts";
-import { createEffect, createSignal, onCleanup, onMount, Show, setProp } from "@roku-sdk/solid";
+import { createEffect, createSignal, onCleanup, onMount, Show, setProp, untrack } from "@roku-sdk/solid";
 
 import {
     APP_BUILD,
@@ -60,6 +60,12 @@ import { KNIFE_IDX, PISTOL_IDX, WEAPON_BASE, WEAPON_VIEW, WEAPONS } from "../con
 import type { EnemyState } from "../map/ai";
 import { ENEMY_AI, ENEMY_CORPSE, ENEMY_LOOT, ENEMY_SPAWN, ENEMY_DEATH_FRAMES, ENEMY_DEATH_FRAME_S, ENEMY_PAIN_FRAME, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
 import { CROSSHAIR, MUSIC, STATUS_BAR } from "../config/hud";
+import { getRegistry } from "@roku-sdk/rsg-ts/runtime";
+import { LOADING, MENU_COLUMNS, MENU_GEOMETRY, MENU_HELP, MENU_ITEMS, MENU_LAYOUT, SETTINGS_KEY, SETTINGS_SECTION } from "../config/settings";
+import { LOADING_ART, LoadingScreen } from "./loading-screen";
+import { createAppLoading, type AppLoading } from "../models/appLoading";
+import { creep } from "../models/appLoadingModel";
+import { cycleValue, defaultValues, formatValue, moveColumn, moveRow, parseSettings, serializeSettings, type MenuItem, type MenuValues, type SettingValue } from "../map/settings-logic";
 import { SFX, SFX_BASE, SFX_CORE, SFX_HEARD_DIST, SFX_MAX_CHANNELS, SFX_MAX_LEN_S } from "../config/sounds";
 import { AUTO_PICKUP_RANGE, ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
@@ -98,7 +104,7 @@ const levelUri = (name: string, level: number, k: number): string => {
 
 type Inputs = Parameters<AnchorNodeImplementation<typeof CorridorDescriptor>>[0];
 
-const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
+const World = (props: { inputs: Inputs; map: CompiledMap; source: string; loading: AppLoading }) => {
     const D = buildMapData(props.map);
     const { MAP, LEVEL, WALLS, START, DOOR_CELLS, FACE_DOOR } = D;
     const inputs = props.inputs;
@@ -123,7 +129,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     // Вороги карти й резерв під випадкову появу (ENEMY_SPAWN.poolSize): порожні слоти неактивні й «мертві», займаються при появі
     const N_MAP = LEVEL.enemies.length;
     const POOL_TYPE = Object.keys(ENEMY_SPAWN.types)[0] ?? "soldier";
-    const ENEMIES = [...LEVEL.enemies, ...Array.from({ length: ENEMY_SPAWN.enabled ? ENEMY_SPAWN.poolSize : 0 }, () => ({ type: POOL_TYPE, col: 0, row: 0, x: 0, z: 0 }))];
+    const ENEMIES = [...LEVEL.enemies, ...Array.from({ length: ENEMY_SPAWN.poolSize }, () => ({ type: POOL_TYPE, col: 0, row: 0, x: 0, z: 0 }))];
     const inactiveState = (): EnemyState => ({ ...createEnemyState(0, 0, 0), mode: "dead", t: 999 });
     const actorX = new Float64Array(ENEMIES.length);
     const actorZ = new Float64Array(ENEMIES.length);
@@ -350,6 +356,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     let drawnZ = Number.NaN;
     let drawnYaw = Number.NaN;
     const radius = PLAYER.radiusCells * CORRIDOR_SCALE;
+    const blockers: { x: number; z: number; r: number }[] = []; // кола живих ворогів для руху гравця
     const [actionMsg, setActionMsg] = createSignal("");
     let msgToken = 0;
     let flashNode: DomNode | undefined;
@@ -361,6 +368,26 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     const [vAmmo, setVAmmo] = createSignal(String(PLAYER_STATS.ammo));
     const [hpColor, setHpColor] = createSignal(STATUS_BAR.color);
     const [musicOn, setMusicOn] = createSignal(MUSIC.enabledByDefault);
+    // --- Налаштування (config/settings.ts), меню, екран завантаження ---
+    const [vals, setVals] = createSignal<MenuValues>(defaultValues(MENU_ITEMS));
+    setMusicOn(vals().music !== false);
+    const [menuOpen, setMenuOpen] = createSignal(false);
+    const [menuSel, setMenuSel] = createSignal(0);
+    const [gameStarted, setGameStarted] = createSignal(false);
+    const [loadReady, setLoadReady] = createSignal(false);
+    const [crosshairOn, setCrosshairOn] = createSignal(vals().crosshair === true);
+    const [debugOn, setDebugOn] = createSignal(vals().debugHud !== false);
+    const gamePaused = (): boolean => !gameStarted() || menuOpen();
+    let immortal = false; // безсмертя: гравець не отримує шкоди
+    let sfxScale = Number(vals().sfxVolume ?? 100) / 100; // множник гучності ефектів
+    let musicVol = Number(vals().musicVolume ?? MUSIC.volume);
+    // прогрес завантаження: кожен постер і звук із onLoadStatus додає 1 до loadedN, коли готовий (або не завантажився)
+    let loadedN = 0;
+    const trackLoad = (st: string): void => {
+        if (st === "ready" || st === "failed") {
+            loadedN++;
+        }
+    };
     let score = 0;
     let lives: number = PLAYER_STATS.lives;
 
@@ -377,6 +404,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     /** Звукові ефекти: вузли SoundEffect по файлах; подія з SFX, звук світу гасне з відстанню від камери. */
     const sfxNodes: Record<string, DomNode | undefined> = {};
     const sfxVol: Record<string, number> = {};
+    const sfxCounted: Record<string, boolean> = {};
     const sfxPending: Record<string, number> = {}; // файл -> час спроби play, коли звук ще не був завантажений (грає, щойно завантажиться)
     const sfxUrl = (file: string): string => `${ARTS_BASE_URL}${SFX_BASE}${file}.wav?v=${ASSET_VERSION}`;
     let voiceNode: DomNode | undefined; // спільний вузол для рідкісних звуків поза SFX_CORE
@@ -430,7 +458,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         if (def === undefined) {
             return;
         }
-        let vol = def.volume;
+        let vol = def.volume * sfxScale;
         if (wx !== undefined && wz !== undefined) {
             vol *= Math.max(0, 1 - Math.hypot(wx - curX, wz - curZ) / SFX_HEARD_DIST);
             if (vol < 5) {
@@ -438,6 +466,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             }
         }
         const file = def.files[Math.floor(Math.random() * def.files.length)];
+        console.log(`[v2] sfx play event=${event} file=${file}`);
         const node = sfxNodes[file];
         if (node !== undefined) {
             sfxVol[file] = vol;
@@ -492,20 +521,20 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             looted[a] = 1;
             const l = rollLoot(ENEMY_LOOT, spawnRand, playerHp >= PLAYER_STATS.hp);
             playerAmmo += l.ammo;
-            const parts = [`патрони +${l.ammo}`];
+            const parts = [`ammo +${l.ammo}`];
             playSfx("pickAmmo");
             if (l.coins > 0) {
                 collected.coin = (collected.coin ?? 0) + l.coins;
                 score += (ITEM_TYPES.coin?.score ?? 0) * l.coins;
-                parts.push(`монети +${l.coins}`);
+                parts.push(`coins +${l.coins}`);
                 playSfx("pickCoin");
             } else if (l.heal > 0) {
                 playerHp = Math.min(PLAYER_STATS.hp, playerHp + l.heal);
-                parts.push(`здоров'я +${l.heal}`);
+                parts.push(`health +${l.heal}`);
                 playSfx("pickHealth");
             }
             console.log(`[v2] loot corpse=${a} ammo=${l.ammo} coins=${l.coins} heal=${l.heal}`);
-            say(`З тіла: ${parts.join(", ")}`);
+            say(`Loot: ${parts.join(", ")}`);
             showStats();
         }
     };
@@ -592,10 +621,10 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         });
         dirty = true;
         showStats();
-        say("Заново");
+        say("Respawn");
     };
     const onPlayerHit = (damage: number): void => {
-        if (playerDead) {
+        if (playerDead || immortal) {
             return;
         }
         playerHp -= damage;
@@ -608,9 +637,9 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             if (lives <= 0) {
                 lives = PLAYER_STATS.lives;
                 score = 0;
-                say("Гра закінчена");
+                say("GAME OVER");
             } else {
-                say("Ти загинув");
+                say("YOU DIED");
             }
             console.log(`[v2] combat playerDead lives=${lives}`);
             setTimeout(resetWorld, 2000);
@@ -650,10 +679,10 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             const best = pickTarget(aimTargets, curX, curZ, curYaw, AUTO_AIM, i => lineOfSight(LEVEL, MAP.origin, curX, curZ, actorX[i], actorZ[i], isDoorOpenAt), def.rangeCells ?? Infinity);
             if (best >= 0) {
                 const es = enemyState[best];
-                msg = "Влучив";
+                msg = "Hit";
                 if (hurtEnemy(es, def.damage)) {
                     deathSpace[best] = spaceAt(SPACES, actorX[best], actorZ[best]);
-                    msg = "Ворога знищено";
+                    msg = "Enemy down";
                     playSfx("enemyDeath", actorX[best], actorZ[best]);
                 } else {
                     playSfx("enemyPain", actorX[best], actorZ[best]);
@@ -672,7 +701,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             return;
         }
         if (wst.temp >= 0) {
-            say("Немає набоїв"); // зараз показана порожня зброя
+            say("No ammo"); // зараз показана порожня зброя
             playSfx("dryFire");
             return;
         }
@@ -680,7 +709,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         if (!auto && def.needsAmmo) {
             if (playerAmmo <= 0) {
                 autoKnifeIfEmpty(wst, true, 0, KNIFE_IDX);
-                say("Немає патронів: ніж");
+                say("Out of ammo: knife");
                 playSfx("dryFire");
                 return;
             }
@@ -703,7 +732,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
         const r = cycleWeapon(wst, dir, WEAPONS.length, weaponHasAmmo, Date.now() / 1000, WEAPON_VIEW.emptyShowS);
         if (r === "empty") {
-            say("Немає набоїв");
+            say("No ammo");
             playSfx("dryFire");
         } else if (r === "switched") {
             say(WEAPONS[wst.current].label);
@@ -716,7 +745,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         expireTemp(wst, nowS);
         if (attackT < 0 && !playerDead) {
             if (autoKnifeIfEmpty(wst, WEAPONS[wst.current].needsAmmo, playerAmmo, KNIFE_IDX)) {
-                say("Немає патронів: ніж");
+                say("Out of ammo: knife");
             } else if (pistolBackIfAmmo(wst, playerAmmo, PISTOL_IDX)) {
                 say(WEAPONS[PISTOL_IDX].label);
             }
@@ -833,7 +862,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         if (best < 0) {
             if (!silent) {
                 console.log("[v2] action openDoor: перед тобою дверей немає");
-                say("Дверей перед тобою немає");
+                say("No door ahead");
             }
             return false;
         }
@@ -843,7 +872,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         dirty = true;
         traceFrames = 10;
         console.log(`[v2] action openDoor door=${id} open=${doorCellOpen[id]} dist=${bestDist.toFixed(2)}`);
-        say(doorCellOpen[id] ? "Двері відкрито" : "Двері зачинено");
+        say(doorCellOpen[id] ? "Door opened" : "Door closed");
         return true;
     };
 
@@ -901,7 +930,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
         playSfx(type === "ammo" ? "pickAmmo" : type === "medkit" ? "pickHealth" : "pickCoin");
         showStats();
-        say(`Підібрано: ${ITEM_TYPES[type]?.label ?? type} (${collected[type]})`);
+        say(`Picked up: ${ITEM_TYPES[type]?.label ?? type} (${collected[type]})`);
     };
 
     /** Підбір кнопкою: найближчий предмет у радіусі INTERACTION.pickupRangeCells. */
@@ -944,20 +973,153 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     /** Replay: двері перед тобою, інакше приз поруч. */
     const interact = (): void => {
         if (!openDoor(true) && !pickUp()) {
-            say("Тут нічого немає");
+            say("Nothing here");
         }
     };
 
     /** Музика як SoundEffect (WAV): потоковий Audio застрягав на буферизації; петля по завершенні. */
     let musicNode: DomNode | undefined;
+    let musicCounted = false;
     const playMusic = (): void => {
-        if (musicNode !== undefined && musicOn()) {
+        if (musicNode !== undefined && musicOn() && gameStarted()) {
+            setProp(musicNode, "volume", musicVol);
             setProp(musicNode, "control", "stop");
             setProp(musicNode, "control", "play");
         }
     };
+    /** Застосовує одне налаштування до двіжка. */
+    const applySetting = (key: string, v: SettingValue): void => {
+        if (key === "music") {
+            setMusicOn(v === true);
+            if (musicNode !== undefined) {
+                if (v === true) {
+                    playMusic();
+                } else {
+                    setProp(musicNode, "control", "stop");
+                }
+            }
+        } else if (key === "musicVolume") {
+            musicVol = Number(v);
+            if (musicNode !== undefined) {
+                setProp(musicNode, "volume", musicVol);
+            }
+        } else if (key === "sfxVolume") {
+            sfxScale = Number(v) / 100;
+        } else if (key === "autoAim") {
+            AUTO_AIM.weight = Number(v);
+            AUTO_AIM.enabled = Number(v) > 0;
+        } else if (key === "crosshair") {
+            setCrosshairOn(v === true);
+        } else if (key === "flashlight") {
+            ENV.flashlight.on = v === true;
+            envApplied = ""; // перерахувати тон підлоги й стелі
+            dirty = true;
+        } else if (key === "randomEnemies") {
+            ENEMY_SPAWN.enabled = v === true;
+        } else if (key === "immortal") {
+            immortal = v === true;
+        } else if (key === "debugHud") {
+            setDebugOn(v === true);
+        } else if (key === "weapon") {
+            const wi = WEAPONS.findIndex(w => w.label === v);
+            if (wi >= 0 && wi !== wst.current && attackT < 0 && !playerDead) {
+                if (WEAPONS[wi].needsAmmo && playerAmmo <= 0) {
+                    say("No ammo");
+                    playSfx("dryFire");
+                } else {
+                    wst.current = wi; // вибір з меню: ручний (автоніж скидається)
+                    wst.temp = -1;
+                    wst.autoKnife = false;
+                    say(WEAPONS[wi].label);
+                }
+            }
+        }
+    };
+    /** Реєстр пристрою (getRegistry асинхронний): читаємо збережене при старті, пишемо після кожної зміни. */
+    let settingsLoaded = false;
+    const loadSavedSettings = (): void => {
+        getRegistry()
+            .then(reg => {
+                const saved = parseSettings(MENU_ITEMS, reg.create(SETTINGS_SECTION).read(SETTINGS_KEY));
+                setVals(saved);
+                applyAllSettings();
+                settingsLoaded = true;
+                console.log(`[v2] settings loaded: ${serializeSettings(MENU_ITEMS, saved)}`);
+            })
+            .catch(e => {
+                settingsLoaded = true; // нема реєстру чи помилка: граємо зі значеннями за замовчуванням
+                console.log(`[v2] settings read failed: ${String(e)}`);
+            });
+    };
+    const saveSettings = (): void => {
+        const raw = serializeSettings(MENU_ITEMS, vals());
+        getRegistry()
+            .then(reg => {
+                reg.create(SETTINGS_SECTION).write(SETTINGS_KEY, raw);
+                return reg.flush();
+            })
+            .catch(e => console.log(`[v2] settings write failed: ${String(e)}`));
+    };
+    const setSetting = (key: string, v: SettingValue): void => {
+        setVals({ ...vals(), [key]: v });
+        applySetting(key, v);
+        saveSettings();
+    };
+    const applyAllSettings = (): void => {
+        for (const it of MENU_ITEMS) {
+            if (it.type !== "action" && it.key !== "weapon") {
+                applySetting(it.key, vals()[it.key]);
+            }
+        }
+    };
+    const openMenu = (): void => {
+        hold.moveForward = hold.moveBack = hold.turnLeft = hold.turnRight = false;
+        setVals({ ...vals(), weapon: WEAPONS[wst.current].label });
+        setMenuSel(0);
+        setMenuOpen(true);
+    };
+    const closeMenu = (): void => {
+        setMenuOpen(false);
+        dirty = true;
+    };
+    const menuActivate = (it: MenuItem): void => {
+        if (it.type === "action") {
+            if (it.key === "restart") {
+                resetWorld();
+            }
+            closeMenu();
+        } else {
+            setSetting(it.key, cycleValue(it, vals()[it.key]));
+        }
+    };
+    /** Клавіші в меню: Up/Down рядки (по колу в стовпці), Left/Right стовпці, OK зміна значення чи дія, * закрити. */
+    const menuKey = (name: string): void => {
+        const sel = menuSel();
+        const it = MENU_ITEMS[sel];
+        if (name === "up") {
+            setMenuSel(moveRow(sel, -1, MENU_COLUMNS)); // по рядках стовпця, по колу
+        } else if (name === "down") {
+            setMenuSel(moveRow(sel, 1, MENU_COLUMNS));
+        } else if (name === "left" || name === "right") {
+            setMenuSel(moveColumn(sel, name === "right" ? 1 : -1, MENU_COLUMNS, MENU_LAYOUT.rows.map(r => r.y))); // між стовпцями
+        } else if (name === "OK") {
+            menuActivate(it);
+        } else if (name === "options" || name === "back") {
+            closeMenu(); // Back у меню повертає в гру (BaseAppScene.brs віддає Back системі лише коли меню закрите)
+        }
+    };
+    const startGame = (): void => {
+        setGameStarted(true);
+        props.loading.done();
+        playMusic();
+        dirty = true;
+        console.log("[v2] game started");
+    };
+
     const toggleMusic = (): void => {
+        setVals({ ...vals(), music: !musicOn() });
         setMusicOn(!musicOn());
+        saveSettings();
         if (musicNode !== undefined) {
             if (musicOn()) {
                 playMusic();
@@ -966,7 +1128,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             }
         }
         playSfx("menuToggle");
-        say(musicOn() ? "Музика: увімкнена" : "Музика: вимкнена");
+        say(musicOn() ? "Music: ON" : "Music: OFF");
         console.log(`[v2] action toggleMusic on=${musicOn()}`);
     };
 
@@ -1000,22 +1162,36 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
     };
 
-    createEffect(() => {
-        const v = String(inputs.key ?? "");
-        if (!v) {
-            return;
-        }
+    // Обробка клавіші: signal-и (menuOpen, gameStarted, vals тощо) читаються в untrack, інакше ефект перезапускався б при їх зміні й повторював стару клавішу
+    const handleKey = (v: string): void => {
         const parts = v.split(":");
         const name = parts[0];
         const down = parts[1] === "1";
         const repeat = down && isDown[name] === true; // автоповтор утримання: не нове натискання
         isDown[name] = down;
 
+        if (!gameStarted()) {
+            // екран завантаження: OK починає гру, коли ресурси готові
+            if (down && !repeat && name === "OK" && loadReady()) {
+                startGame();
+            }
+            return;
+        }
+        if (menuOpen()) {
+            if (down && (!repeat || name === "left" || name === "right" || name === "up" || name === "down")) {
+                menuKey(name);
+            }
+            return;
+        }
         const holdAction = HOLD_BINDINGS[name] as HoldAction | undefined;
         if (holdAction !== undefined) {
             hold[holdAction] = down;
         }
         if (!down || repeat) {
+            return;
+        }
+        if (name === "options") {
+            openMenu();
             return;
         }
         const now = Date.now();
@@ -1035,8 +1211,18 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 lastPress[name] = now;
             }
         }
+    };
+    createEffect(() => {
+        const v = String(inputs.key ?? "");
+        if (!v) {
+            return;
+        }
+        untrack(() => handleKey(v));
     });
 
+    // скільки подій готовності чекаємо на екрані завантаження (постери стін, предметів, ворогів, зброї, панелі; звуки; музика)
+    const totalLoadCount = (): number =>
+        NODES + 2 + ITEM_TYPE_KEYS.length * ITEM_SLOTS_PER_TYPE * (2 * ITEM_STRIPS + 2) + ENEMY_TYPE_KEYS.length * ENEMY_SLOTS * NF * ENEMY_STRIPS + WEAPONS.length * 10 + 1 + SFX_CORE.length + 1;
     let running = true;
     let lastFrame = Date.now();
     const t0 = Date.now();
@@ -1188,14 +1374,25 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     // --- Призи: для кожного типу ITEM_SLOTS_PER_TYPE слотів, у слоті ITEM_STRIPS смуг спрайта й одна тінь (uri незмінні) ---
     const ITEM_TYPE_KEYS = Object.keys(ITEM_TYPES);
     const itemTypeIdx = ITEMS.map(it => ITEM_TYPE_KEYS.indexOf(it.type));
-    const itemStripNodes: (DomNode | undefined)[][][] = ITEM_TYPE_KEYS.map(() => Array.from({ length: ITEM_SLOTS_PER_TYPE }, () => new Array(ITEM_STRIPS).fill(undefined)));
-    const itemShadowNodes: (DomNode | undefined)[][] = ITEM_TYPE_KEYS.map(() => new Array(ITEM_SLOTS_PER_TYPE).fill(undefined));
-    const itemStripShown: boolean[][][] = ITEM_TYPE_KEYS.map(() => Array.from({ length: ITEM_SLOTS_PER_TYPE }, () => new Array(ITEM_STRIPS).fill(false)));
-    const itemShadowShown: boolean[][] = ITEM_TYPE_KEYS.map(() => new Array(ITEM_SLOTS_PER_TYPE).fill(false));
-    const itemStripVals: Int32Array[][] = ITEM_TYPE_KEYS.map(() => Array.from({ length: ITEM_SLOTS_PER_TYPE }, () => new Int32Array(ITEM_STRIPS * 4).fill(NO_VAL)));
-    const itemShadowVals: Int32Array[][] = ITEM_TYPE_KEYS.map(() => Array.from({ length: ITEM_SLOTS_PER_TYPE }, () => new Int32Array(4).fill(NO_VAL)));
-    const itemUsed: number[] = ITEM_TYPE_KEYS.map(() => 0);
-    const itemUsedPrev: number[] = ITEM_TYPE_KEYS.map(() => 0);
+    // Два шари смуг предметів: 0..NT-1 малюються ДО ворогів (предмет за ворогом), NT..2NT-1 ПІСЛЯ них (предмет ближче за ворога, що його перекриває):
+    // порядок у дереві фіксований, тож глибину між предметами й ворогами вирішує вибір шару (див. drawItems). Тіні спільні для обох шарів і лежать під усім.
+    const NT = ITEM_TYPE_KEYS.length;
+    const LAYER_KEYS = [...ITEM_TYPE_KEYS, ...ITEM_TYPE_KEYS];
+    const SH_SLOTS = ITEM_SLOTS_PER_TYPE * 2;
+    const itemStripNodes: (DomNode | undefined)[][][] = LAYER_KEYS.map(() => Array.from({ length: ITEM_SLOTS_PER_TYPE }, () => new Array(ITEM_STRIPS).fill(undefined)));
+    const itemShadowNodes: (DomNode | undefined)[][] = ITEM_TYPE_KEYS.map(() => new Array(SH_SLOTS).fill(undefined));
+    const itemStripShown: boolean[][][] = LAYER_KEYS.map(() => Array.from({ length: ITEM_SLOTS_PER_TYPE }, () => new Array(ITEM_STRIPS).fill(false)));
+    const itemShadowShown: boolean[][] = ITEM_TYPE_KEYS.map(() => new Array(SH_SLOTS).fill(false));
+    const itemStripVals: Int32Array[][] = LAYER_KEYS.map(() => Array.from({ length: ITEM_SLOTS_PER_TYPE }, () => new Int32Array(ITEM_STRIPS * 4).fill(NO_VAL)));
+    const itemShadowVals: Int32Array[][] = ITEM_TYPE_KEYS.map(() => Array.from({ length: SH_SLOTS }, () => new Int32Array(4).fill(NO_VAL)));
+    const itemUsed: number[] = LAYER_KEYS.map(() => 0);
+    const itemUsedPrev: number[] = LAYER_KEYS.map(() => 0);
+    const itemShadowUsed: number[] = ITEM_TYPE_KEYS.map(() => 0);
+    const itemShadowUsedPrev: number[] = ITEM_TYPE_KEYS.map(() => 0);
+    // вороги у видимості цього кадру (для вибору шару предмета): глибина, екранний центр, півширина
+    const eZ = new Float64Array(ENEMIES.length);
+    const eSx = new Float64Array(ENEMIES.length);
+    const eHw = new Float64Array(ENEMIES.length);
     let clipLo = 0;
     let clipHi = 0;
     /** Найбільший перетин [l, r] із видимими підінтервалами спрайта sr (до краю екрана не обрізаємо). */
@@ -1234,19 +1431,34 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     };
     const drawItems = (nowMs: number, cyv: number, syv: number, camX: number, camZ: number): void => {
         itemUsed.fill(0);
+        itemShadowUsed.fill(0);
         let animated = false;
+        // ворогів у видимості збираємо заздалегідь: предмет, що ближче за ворога, який його перекриває, іде в шар ПІСЛЯ ворогів
+        let ne = 0;
+        for (let r = 0; r < spanRes.spriteCount; r++) {
+            const id = spanRes.spriteIds[r];
+            if (id < ITEMS.length) {
+                continue;
+            }
+            const a = id - ITEMS.length;
+            const ex = actorX[a] - camX;
+            const ez = actorZ[a] - camZ;
+            const zz = ex * syv + ez * cyv;
+            if (zz > NEAR_PLANE) {
+                eZ[ne] = zz;
+                eSx[ne] = CX + ((ex * cyv - ez * syv) / zz) * FOV;
+                eHw[ne] = (actorHalf[a] / zz) * FOV;
+                ne++;
+            }
+        }
         for (let r = spanRes.spriteCount - 1; r >= 0; r--) {
             // від дальнього до ближнього: слоти заповнюються в цьому порядку, ближчі малюються пізніше
             const it = spanRes.spriteIds[r];
             if (it >= ITEMS.length) {
                 continue; // ворог, його малює drawEnemies
             }
-            const t = itemTypeIdx[it];
-            if (t < 0) {
-                continue;
-            }
-            const slot = itemUsed[t];
-            if (slot >= ITEM_SLOTS_PER_TYPE) {
+            const t0 = itemTypeIdx[it];
+            if (t0 < 0) {
                 continue;
             }
             const ty = ITEM_TYPES[ITEMS[it].type];
@@ -1256,9 +1468,28 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             if (zs <= NEAR_PLANE || zs > ITEM_MAX_DIST) {
                 continue;
             }
-            itemUsed[t]++;
             const sxc = CX + ((dx * cyv - dz * syv) / zs) * FOV;
             const wPx = (FOV * ty.width) / zs;
+            // шар: предмет ПІСЛЯ ворогів, якщо його перекриває (по x) ворог, що далі за нього, і немає перекриваючого ворога ближче за нього
+            let front = false;
+            let hasNear = false;
+            for (let e = 0; e < ne; e++) {
+                if (Math.abs(sxc - eSx[e]) < wPx / 2 + eHw[e]) {
+                    if (eZ[e] > zs) {
+                        front = true;
+                    } else {
+                        hasNear = true;
+                    }
+                }
+            }
+            const t = t0 + (front && !hasNear ? NT : 0); // індекс шару
+            const slot = itemUsed[t];
+            const ss = itemShadowUsed[t0];
+            if (slot >= ITEM_SLOTS_PER_TYPE || ss >= SH_SLOTS) {
+                continue;
+            }
+            itemUsed[t]++;
+            itemShadowUsed[t0]++;
             const hPx = (FOV * ty.height) / zs;
             const bob = ty.bobAmp > 0 ? ty.bobAmp * Math.sin((2 * Math.PI * nowMs) / 1000 / ty.bobPeriodS + it * 1.7) : 0;
             if (ty.bobAmp > 0) {
@@ -1268,8 +1499,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             const yContact = yFloor - ((ty.lift + bob) * FOV) / zs;
             const top = Math.round(yContact + (1 - ITEM_BASE_ROW) * hPx - hPx);
             const hI = Math.round(hPx);
-            // тінь: плоский еліпс на підлозі під предметом
-            const sNode = itemShadowNodes[t][slot];
+            // тінь: плоский еліпс на підлозі під предметом (спільні слоти типу для обох шарів)
+            const sNode = itemShadowNodes[t0][ss];
             if (sNode !== undefined) {
                 const wS = wPx * ITEM_SHADOW.widthFactor;
                 const d = ITEM_SHADOW.depthFactor * ty.width;
@@ -1278,14 +1509,14 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 const sl = Math.round(sxc - wS / 2);
                 const srr = Math.round(sxc + wS / 2);
                 if (srr > 0 && sl < SCREEN_WIDTH && clipToSprite(r, sl, srr)) {
-                    if (!itemShadowShown[t][slot]) {
+                    if (!itemShadowShown[t0][ss]) {
                         setProp(sNode, "visible", true);
-                        itemShadowShown[t][slot] = true;
+                        itemShadowShown[t0][ss] = true;
                     }
-                    putItem(sNode, itemShadowVals[t][slot], 0, clipLo, Math.round(yF), clipHi - clipLo, Math.max(2, Math.round(yN - yF)));
-                } else if (itemShadowShown[t][slot]) {
+                    putItem(sNode, itemShadowVals[t0][ss], 0, clipLo, Math.round(yF), clipHi - clipLo, Math.max(2, Math.round(yN - yF)));
+                } else if (itemShadowShown[t0][ss]) {
                     setProp(sNode, "visible", false);
-                    itemShadowShown[t][slot] = false;
+                    itemShadowShown[t0][ss] = false;
                 }
             }
             // спрайт: ITEM_STRIPS смуг, кожна обрізається по видимих інтервалах
@@ -1311,7 +1542,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             }
         }
         // слоти, які були в попередньому кадрі, а тепер вільні, ховаємо
-        for (let t = 0; t < ITEM_TYPE_KEYS.length; t++) {
+        for (let t = 0; t < LAYER_KEYS.length; t++) {
             for (let slot = itemUsed[t]; slot < itemUsedPrev[t]; slot++) {
                 for (let k = 0; k < ITEM_STRIPS; k++) {
                     const node = itemStripNodes[t][slot][k];
@@ -1320,13 +1551,18 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                         itemStripShown[t][slot][k] = false;
                     }
                 }
+            }
+            itemUsedPrev[t] = itemUsed[t];
+        }
+        for (let t = 0; t < ITEM_TYPE_KEYS.length; t++) {
+            for (let slot = itemShadowUsed[t]; slot < itemShadowUsedPrev[t]; slot++) {
                 const sNode = itemShadowNodes[t][slot];
                 if (sNode !== undefined && itemShadowShown[t][slot]) {
                     setProp(sNode, "visible", false);
                     itemShadowShown[t][slot] = false;
                 }
             }
-            itemUsedPrev[t] = itemUsed[t];
+            itemShadowUsedPrev[t] = itemShadowUsed[t];
         }
         if (animated) {
             dirty = true; // погойдування: кадр перемальовується й коли камера стоїть
@@ -1540,8 +1776,24 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         prevStart = now;
         const t = (now - t0) / 1000;
 
-        const dt = Math.min(0.1, (now - lastFrame) / 1000);
+        const dt = gamePaused() ? 0 : Math.min(0.1, (now - lastFrame) / 1000);
         lastFrame = now;
+        if (!gameStarted()) {
+            // прогрес екрана завантаження: art = готові ресурси / усі (readyFraction уже вважається повним), settings, scene
+            const waited = (now - t0) / 1000;
+            const ratio = loadedN / Math.max(1, totalLoadCount());
+            const artDone = ratio >= LOADING.readyFraction || waited > LOADING.maxWaitS;
+            props.loading.report({ art: artDone ? 1 : Math.min(1, ratio / LOADING.readyFraction), settings: settingsLoaded ? 1 : 0, scene: ready() ? 1 : 0 });
+            if (!loadReady() && artDone && settingsLoaded && ready()) {
+                setLoadReady(true);
+                console.log(`[v2] loading done loaded=${loadedN}/${totalLoadCount()} waited=${waited.toFixed(1)}s`);
+                if (LOADING.waitForKey) {
+                    props.loading.setPrompt(LOADING.readyText);
+                } else {
+                    startGame();
+                }
+            }
+        }
         updateDoors(dt);
         updateWeapon(dt);
         // Смерть гравця: камера плавно опускається до підлоги (DEATH_CAM), ручне керування заблоковане
@@ -1596,7 +1848,14 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             const mv = ctl ? (hold.moveForward ? 1 : 0) - (hold.moveBack ? 1 : 0) : 0;
             if (mv !== 0) {
                 const step = mv * PLAYER.moveSpeedCellsPerS * CORRIDOR_SCALE * dt;
-                const moved = moveWithCollision(LEVEL, MAP.origin, { x: pX, z: pZ }, { x: pX + Math.sin(pYaw) * step, z: pZ + Math.cos(pYaw) * step }, { radius, isDoorOpen: isDoorOpenAt });
+                // живі вороги це кола-перешкоди (радіус тіла); мертві не блокують
+                blockers.length = 0;
+                for (let a = 0; a < ENEMIES.length; a++) {
+                    if (actorActive[a] === 1 && enemyState[a].mode !== "dead") {
+                        blockers.push({ x: actorX[a], z: actorZ[a], r: ENEMY_TYPES[ENEMIES[a].type]?.bodyRadius ?? 0.75 });
+                    }
+                }
+                const moved = moveWithCollision(LEVEL, MAP.origin, { x: pX, z: pZ }, { x: pX + Math.sin(pYaw) * step, z: pZ + Math.cos(pYaw) * step }, { radius, isDoorOpen: isDoorOpenAt, circles: blockers });
                 pX = moved.x;
                 pZ = moved.z;
             }
@@ -1612,7 +1871,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             if (AUTO_DOORS.enabled) {
                 updateAutoDoors(dt);
             }
-            const ctx = { level: LEVEL, origin: MAP.origin, playerX: camX, playerZ: camZ, isDoorOpen: isDoorOpenAt, rand: Math.random, onPlayerHit, openDoor: (col: number, row: number): void => {
+            const ctx = { level: LEVEL, origin: MAP.origin, playerX: camX, playerZ: camZ, playerBlockR: 0, isDoorOpen: isDoorOpenAt, rand: Math.random, onPlayerHit, openDoor: (col: number, row: number): void => {
                 const di = DOOR_CELLS.findIndex(d => d.col === col && d.row === row);
                 if (di >= 0 && !doorCellOpen[di]) {
                     doorCellOpen[di] = true;
@@ -1644,6 +1903,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 const oz = es.z;
                 const wasAlerted = es.alerted;
                 const shotsBefore = es.mode === "attack" ? es.shots : 0;
+                // ворог теж не заходить у гравця: відстань між центрами не менша за bodyRadius + радіус гравця (кола, симетрично до руху гравця)
+                ctx.playerBlockR = (ENEMY_TYPES[ENEMIES[a].type]?.bodyRadius ?? 0.75) + radius - ENEMY_AI.radius;
                 stepEnemy(es, ctx, ENEMY_AI, dt);
                 if (!wasAlerted && es.alerted) {
                     playSfx("enemyNotice", es.x, es.z);
@@ -1872,11 +2133,14 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     };
 
     onMount(() => {
+        loadSavedSettings();
         setTimeout(frame, FRAME_INTERVAL_MS);
     });
     onCleanup(() => {
         running = false;
     });
+
+    const uiFont = (size: number) => <font uri={STATUS_BAR.font} size={size} />;
 
     return (
         <group scale={[UI_SCALE, UI_SCALE]}>
@@ -1891,6 +2155,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 }}
                 visible={ENV.ceilingEnabled}
                 uri={`${ARTS_BASE_URL}${ENV.ceilingTexture}?v=${ASSET_VERSION}`}
+                onLoadStatus={trackLoad}
                 translation={[0, 0]}
                 width={SCREEN_WIDTH}
                 height={CY}
@@ -1901,6 +2166,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                     floorNode = n;
                 }}
                 uri={`${ARTS_BASE_URL}${ENV.floorTexture}?v=${ASSET_VERSION}`}
+                onLoadStatus={trackLoad}
                 translation={[0, CY]}
                 width={SCREEN_WIDTH}
                 height={SCREEN_HEIGHT - CY}
@@ -1920,15 +2186,16 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                                 width={l.w}
                                 height={WALL_TEX_H_PX}
                                 uri={levelUri(NAMES[ni], L, Math.floor(i / cap))}
+                                onLoadStatus={trackLoad}
                             />
                         ))}
                     </group>
                 );
             })}
-            {/* Призи: спершу тіні на підлозі, потім смуги спрайтів (після стін: обрізані по ближніх гранях, малюються поверх далеких) */}
+            {/* Тіні предметів на підлозі (під усім, спільні для обох шарів), далі тіні ворогів */}
             <group>
                 {ITEM_TYPE_KEYS.map((_, t) =>
-                    Array.from({ length: ITEM_SLOTS_PER_TYPE }, (_s, slot) => (
+                    Array.from({ length: SH_SLOTS }, (_s, slot) => (
                         <poster
                             ref={(n: DomNode) => {
                                 itemShadowNodes[t][slot] = n;
@@ -1937,25 +2204,9 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                             width={64}
                             height={32}
                             uri={`${ARTS_BASE_URL}${ITEM_SHADOW.texture}?v=${ASSET_VERSION}`}
+                            onLoadStatus={trackLoad}
                         />
                     ))
-                )}
-            </group>
-            <group>
-                {ITEM_TYPE_KEYS.map((type, t) =>
-                    Array.from({ length: ITEM_SLOTS_PER_TYPE }, (_s, slot) =>
-                        Array.from({ length: ITEM_STRIPS }, (_k, k) => (
-                            <poster
-                                ref={(n: DomNode) => {
-                                    itemStripNodes[t][slot][k] = n;
-                                }}
-                                visible={false}
-                                width={128 / ITEM_STRIPS}
-                                height={128}
-                                uri={`${ARTS_BASE_URL}textures/items/strips/${type}_128_w${128 / ITEM_STRIPS}/${type}_128_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
-                            />
-                        ))
-                    )
                 )}
             </group>
             {/* Вороги: тіні, потім смуги кадрів (кожен кадр свій набір вузлів, показується один) */}
@@ -1974,6 +2225,25 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                     ))
                 )}
             </group>
+            {/* Смуги предметів, шар 0: ДО ворогів (предмет за ворогом) */}
+            <group>
+                {ITEM_TYPE_KEYS.map((type, t0) =>
+                    Array.from({ length: ITEM_SLOTS_PER_TYPE }, (_s, slot) =>
+                        Array.from({ length: ITEM_STRIPS }, (_k, k) => (
+                            <poster
+                                ref={(n: DomNode) => {
+                                    itemStripNodes[t0 + 0][slot][k] = n;
+                                }}
+                                visible={false}
+                                width={128 / ITEM_STRIPS}
+                                height={128}
+                                uri={`${ARTS_BASE_URL}textures/items/strips/${type}_128_w${128 / ITEM_STRIPS}/${type}_128_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
+                                onLoadStatus={trackLoad}
+                            />
+                        ))
+                    )
+                )}
+            </group>
             <group>
                 {ENEMY_TYPE_KEYS.map((type, t) =>
                     Array.from({ length: ENEMY_SLOTS }, (_s, slot) =>
@@ -1987,9 +2257,29 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                                     width={ENEMY_FRAME_INFO[f].canvasW / ENEMY_STRIPS}
                                     height={ENEMY_FRAME_INFO[f].canvasH}
                                     uri={`${ARTS_BASE_URL}textures/enemies/strips/${type}_${fname}_w${ENEMY_FRAME_INFO[f].canvasW / ENEMY_STRIPS}/${type}_${fname}_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
+                                    onLoadStatus={trackLoad}
                                 />
                             ))
                         )
+                    )
+                )}
+            </group>
+            {/* Смуги предметів, шар 1: ПІСЛЯ ворогів (предмет ближче за ворога, що його перекриває) */}
+            <group>
+                {ITEM_TYPE_KEYS.map((type, t0) =>
+                    Array.from({ length: ITEM_SLOTS_PER_TYPE }, (_s, slot) =>
+                        Array.from({ length: ITEM_STRIPS }, (_k, k) => (
+                            <poster
+                                ref={(n: DomNode) => {
+                                    itemStripNodes[t0 + NT][slot][k] = n;
+                                }}
+                                visible={false}
+                                width={128 / ITEM_STRIPS}
+                                height={128}
+                                uri={`${ARTS_BASE_URL}textures/items/strips/${type}_128_w${128 / ITEM_STRIPS}/${type}_128_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
+                                onLoadStatus={trackLoad}
+                            />
+                        ))
                     )
                 )}
             </group>
@@ -2003,6 +2293,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                         width={Math.round(wp.frameW * WEAPON_VIEW.scale)}
                         height={Math.round(wp.frameH * WEAPON_VIEW.scale)}
                         uri={`${ARTS_BASE_URL}${WEAPON_BASE}${wp.id}_${fi2}.webp?v=${ASSET_VERSION}`}
+                        onLoadStatus={trackLoad}
                     />
                 ))
             )}
@@ -2024,8 +2315,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 height={SCREEN_HEIGHT}
                 visible={false}
             />
-            {CROSSHAIR.enabled && <rectangle color="0xFFFFFFCC" width={24} height={2} translation={[CX - 12, CY - 1]} />}
-            {CROSSHAIR.enabled && <rectangle color="0xFFFFFFCC" width={2} height={24} translation={[CX - 1, CY - 12]} />}
+            {crosshairOn() && <rectangle color="0xFFFFFFCC" width={24} height={2} translation={[CX - 12, CY - 1]} />}
+            {crosshairOn() && <rectangle color="0xFFFFFFCC" width={2} height={24} translation={[CX - 1, CY - 12]} />}
             <label
                 color="0xFFFF55FF"
                 font="font:LargeSystemFont"
@@ -2060,6 +2351,10 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                         }
                     }}
                     onLoadStatus={(st: string) => {
+                        if (!sfxCounted[file] && (st === "ready" || st === "failed")) {
+                            sfxCounted[file] = true; // у прогрес рахуємо перше завантаження, перезавантаження після витіснення ні
+                            trackLoad(st);
+                        }
                         // звук був витіснений і перезавантажився: якщо його щойно просили зіграти, граємо зараз
                         const node = sfxNodes[file];
                         if (st === "ready" && node !== undefined && sfxPending[file] !== undefined && Date.now() - sfxPending[file] < 2000) {
@@ -2094,9 +2389,13 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                     musicNode = n;
                 }}
                 uri={`${ARTS_BASE_URL}${MUSIC.uri}?v=${ASSET_VERSION}`}
-                volume={MUSIC.volume}
+                volume={musicVol}
                 onLoadStatus={(st: string) => {
                     console.log(`[v2] music loadStatus=${st}`);
+                    if (!musicCounted && (st === "ready" || st === "failed")) {
+                        musicCounted = true;
+                        trackLoad(st);
+                    }
                     if (st === "ready") {
                         playMusic();
                     }
@@ -2108,7 +2407,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                     }
                 }}
             />
-            <poster uri={`${ARTS_BASE_URL}${STATUS_BAR.uri}?v=${ASSET_VERSION}`} width={STATUS_BAR.width} height={STATUS_BAR.height} translation={[0, SCREEN_HEIGHT - STATUS_BAR.height]} />
+            <poster onLoadStatus={trackLoad} uri={`${ARTS_BASE_URL}${STATUS_BAR.uri}?v=${ASSET_VERSION}`} width={STATUS_BAR.width} height={STATUS_BAR.height} translation={[0, SCREEN_HEIGHT - STATUS_BAR.height]} />
             {(
                 [
                     ["floor", vFloor],
@@ -2128,8 +2427,28 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                     height={60}
                 />
             ))}
-            <label color="0xFFFFFFFF" font="font:MediumSystemFont" text={hud()} translation={[40, 30]} width={1250} height={50} />
-            <label color="0xFFFFFFFF" font="font:MediumSystemFont" text={hud2()} translation={[40, 62]} width={1250} height={40} />
+            <label visible={debugOn()} color="0xFFFFFFFF" font="font:MediumSystemFont" text={hud()} translation={[40, 30]} width={1250} height={50} />
+            <label visible={debugOn()} color="0xFFFFFFFF" font="font:MediumSystemFont" text={hud2()} translation={[40, 62]} width={1250} height={40} />
+            {/* Меню налаштувань у два стовпці (блоки GAME, AUDIO | AIMING, DISPLAY, GAMEPLAY): пауза, Up/Down вибір, Left/Right зміна, OK підтвердження, * закрити (config/settings.ts).
+                Арт у пакеті (loadSync), картинки прибираються зі сцени, коли меню закрите. */}
+            <Show when={menuOpen()}>
+                <group id="settings-menu">
+                    <poster loadSync uri={LOADING_ART.frameBg} width={1280} height={720} loadDisplayMode="scaleToFill" />
+                    <poster loadSync uri={LOADING_ART.titlePanel} width={Math.round(241 * 2.4)} height={Math.round(41 * 2.4)} translation={[Math.round((1280 - 241 * 2.4) / 2), 46]} loadDisplayMode="scaleToFill" />
+                    <label font={uiFont(56)} color="0xFFFFFFFF" text="SETTINGS" horizAlign="center" translation={[0, 56]} width={1280} height={80} />
+                    {MENU_LAYOUT.headings.map(h => (
+                        <label font={uiFont(30)} color="0xFFC040FF" text={h.title} translation={[h.x, h.y]} width={MENU_GEOMETRY.columnW} height={MENU_GEOMETRY.headingH} />
+                    ))}
+                    {MENU_ITEMS.map((it, i) => (
+                        <group translation={[MENU_LAYOUT.rows[i].x, MENU_LAYOUT.rows[i].y]}>
+                            <rectangle visible={menuSel() === i} color="0x5AB0FF66" width={MENU_GEOMETRY.columnW} height={MENU_GEOMETRY.rowH - 4} />
+                            <label font={uiFont(32)} color={menuSel() === i ? "0xFFEE66FF" : "0xFFFFFFFF"} text={it.label} translation={[14, 0]} width={MENU_GEOMETRY.columnW - 150} height={MENU_GEOMETRY.rowH - 4} vertAlign="center" />
+                            <label font={uiFont(32)} color={menuSel() === i ? "0xFFEE66FF" : "0xFFFFFFFF"} text={it.type === "action" ? "" : formatValue(it, vals()[it.key])} horizAlign="right" translation={[MENU_GEOMETRY.columnW - 164, 0]} width={150} height={MENU_GEOMETRY.rowH - 4} vertAlign="center" />
+                        </group>
+                    ))}
+                    <label font={uiFont(28)} color="0xFFFFFFCC" text={MENU_HELP} horizAlign="center" translation={[0, 626]} width={1280} height={36} />
+                </group>
+            </Show>
         </group>
     );
 };
@@ -2139,28 +2458,28 @@ const MAP_URL = `${ARTS_BASE_URL}maps/${MAP_NAME}.json?v=${ASSET_VERSION}`;
 /** Точка входу: вантажить карту з CDN, при невдачі бере вбудовану, потім показує сцену. */
 const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => {
     const [loaded, setLoaded] = createSignal<{ map: CompiledMap; source: string } | undefined>(undefined);
-    const [status, setStatus] = createSignal(`Завантаження карти ${MAP_NAME}…`);
+    // Єдиний екран завантаження з першого кадру: запит карти повзе (creep), далі звітують ресурси й сцена (models/appLoading.ts)
+    const loading = createAppLoading();
+    loading.begin();
     onMount(() => {
         const t = Date.now();
+        const timer = setInterval(() => loading.report({ map: creep(Date.now() - t) }), 100);
         void loadMap(MAP_URL, KNOWN_TEXTURES, url => fetch(url), 8000, KNOWN_ITEMS, KNOWN_ENEMIES).then(r => {
+            clearInterval(timer);
+            loading.report({ map: 1 });
             if (r.map !== undefined) {
                 console.log(`[v2] map CDN ok: ${r.map.name} за ${Date.now() - t} мс (${MAP_URL})`);
                 setLoaded({ map: r.map, source: "CDN" });
             } else {
                 console.log(`[v2] map CDN ПОМИЛКА: ${r.error ?? "?"}; беру вбудовану ${EMBEDDED_MAP.name}`);
-                setStatus(`CDN: ${r.error ?? "?"}. Вбудована карта…`);
                 setLoaded({ map: EMBEDDED_MAP, source: `вбудована (CDN: ${r.error ?? "?"})` });
             }
         });
     });
     return (
         <group>
-            <Show
-                when={loaded()}
-                fallback={<label color="0xFFFFFFFF" font="font:MediumSystemFont" text={status()} translation={[40, 30]} width={1250} height={50} />}
-            >
-                {l => <World inputs={inputs} map={l().map} source={l().source} />}
-            </Show>
+            <Show when={loaded()}>{l => <World inputs={inputs} map={l().map} source={l().source} loading={loading} />}</Show>
+            <LoadingScreen visible={loading.visible()} percent={loading.percent()} title={LOADING.title} errorText={loading.error()} prompt={loading.prompt()} />
         </group>
     );
 };

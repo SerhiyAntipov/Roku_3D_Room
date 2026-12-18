@@ -19,10 +19,10 @@ export interface ItemType {
 }
 
 export const ITEM_TYPES: Record<string, ItemType> = {
-    coin: { label: "монета", width: 0.42, height: 0.42, lift: 0.04, bobAmp: 0.05, bobPeriodS: 2.2, autoPickup: true, score: 10 },
-    ammo: { label: "патрони", width: 0.5, height: 0.5, lift: 0, bobAmp: 0, bobPeriodS: 1, autoPickup: true, score: 0 },
-    medkit: { label: "аптечка", width: 0.5, height: 0.5, lift: 0, bobAmp: 0, bobPeriodS: 1, autoPickup: true, score: 0 },
-    gem: { label: "кристал", width: 0.42, height: 0.42, lift: 0.06, bobAmp: 0.06, bobPeriodS: 1.8, autoPickup: true, score: 100 }
+    coin: { label: "coin", width: 0.42, height: 0.42, lift: 0.04, bobAmp: 0.05, bobPeriodS: 2.2, autoPickup: true, score: 10 },
+    ammo: { label: "ammo", width: 0.5, height: 0.5, lift: 0, bobAmp: 0, bobPeriodS: 1, autoPickup: true, score: 0 },
+    medkit: { label: "medkit", width: 0.5, height: 0.5, lift: 0, bobAmp: 0, bobPeriodS: 1, autoPickup: true, score: 0 },
+    gem: { label: "gem", width: 0.42, height: 0.42, lift: 0.06, bobAmp: 0.06, bobPeriodS: 1.8, autoPickup: true, score: 100 }
 };
 
 export const KNOWN_ITEMS = Object.keys(ITEM_TYPES);

@@ -61,6 +61,8 @@ export interface AiContext {
     /** Відчинити двері в комірці (ворог підійшов до зачинених на шляху). */
     openDoor: (col: number, row: number) => void;
     rand: () => number;
+    /** Радіус кола гравця як перешкоди для руху ворога (ворог не заходить в гравця); undefined = без блокування. */
+    playerBlockR?: number;
     /** Ворог вистрілив і влучив у гравця. */
     onPlayerHit: (damage: number) => void;
 }
@@ -269,7 +271,7 @@ export function stepEnemy(es: EnemyState, ctx: AiContext, cfg: AiConfig, dt: num
         return;
     }
     const step = Math.min(vd, cfg.speed * dt);
-    const moved = moveWithCollision(ctx.level, ctx.origin, { x: es.x, z: es.z }, { x: es.x + (vx / vd) * step, z: es.z + (vz / vd) * step }, { radius: cfg.radius, isDoorOpen: ctx.isDoorOpen });
+    const moved = moveWithCollision(ctx.level, ctx.origin, { x: es.x, z: es.z }, { x: es.x + (vx / vd) * step, z: es.z + (vz / vd) * step }, { radius: cfg.radius, isDoorOpen: ctx.isDoorOpen, circles: ctx.playerBlockR !== undefined ? [{ x: ctx.playerX, z: ctx.playerZ, r: ctx.playerBlockR }] : undefined });
     es.x = moved.x;
     es.z = moved.z;
     es.moving = step > 1e-6;
