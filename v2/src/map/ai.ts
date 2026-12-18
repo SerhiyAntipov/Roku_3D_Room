@@ -1,6 +1,7 @@
 // ШІ ворога (етап 2): бачить гравця по прямій видимості по сітці, іде за ним (по прямій або шляхом через комірки, відчиняючи двері),
 // зупиняється й стріляє серією пострілів з імовірністю влучання, що спадає з відстанню. Чистий TypeScript, без залежності від SDK.
-// Стани: "idle" (стоїть, нічого не бачив), "chase" (йде), "attack" (серія пострілів), "dead" (вилучений зі сцени: арту смерті немає).
+// Стани: "idle" (стоїть, нічого не бачив), "chase" (йде), "attack" (серія пострілів), "pain" (кадр болю після влучання),
+// "dead" (анімація падіння за t, далі лежить).
 
 import { moveWithCollision } from "./collision";
 import type { CompiledLevel } from "./types";
@@ -26,9 +27,11 @@ export interface AiConfig {
     hitMin: number;
     /** Як часто перераховувати шлях, с. */
     pathEveryS: number;
+    /** Тривалість кадру «болю» після влучання, с (ворог у цей час не діє). */
+    painS: number;
 }
 
-export type EnemyMode = "idle" | "chase" | "attack" | "dead";
+export type EnemyMode = "idle" | "chase" | "attack" | "pain" | "dead";
 
 export interface EnemyState {
     x: number;
@@ -150,6 +153,20 @@ export function findPath(level: CompiledLevel, c0: number, r0: number, c1: numbe
     return [];
 }
 
+/** Влучання по ворогу: зменшує hp, будить; при hp <= 0 вмирає (t = 0 запускає анімацію падіння), інакше короткий біль. Повертає true, якщо вбито. */
+export function hurtEnemy(es: EnemyState, damage: number): boolean {
+    if (es.mode === "dead") {
+        return false;
+    }
+    es.hp -= damage;
+    es.alerted = true;
+    es.shots = 0;
+    es.path = [];
+    es.t = 0;
+    es.mode = es.hp <= 0 ? "dead" : "pain";
+    return es.mode === "dead";
+}
+
 /** Імовірність влучання ворога з відстані d. */
 export const hitChance = (cfg: AiConfig, d: number): number => Math.max(cfg.hitMin, cfg.hitBase - cfg.hitFalloff * d);
 
@@ -161,13 +178,21 @@ const setMode = (es: EnemyState, m: EnemyMode): void => {
 
 /** Один крок ШІ ворога (dt, с). Рух: колізії з картою, двері з isDoorOpen. */
 export function stepEnemy(es: EnemyState, ctx: AiContext, cfg: AiConfig, dt: number): void {
+    es.moving = false;
     if (es.mode === "dead") {
+        es.t += dt;
         return;
     }
-    es.moving = false;
     es.t += dt;
     es.pathAge += dt;
     es.cooldown = Math.max(0, es.cooldown - dt);
+    if (es.mode === "pain") {
+        if (es.t >= cfg.painS) {
+            setMode(es, "chase");
+            es.cooldown = Math.max(es.cooldown, 0.3);
+        }
+        return;
+    }
     const dx = ctx.playerX - es.x;
     const dz = ctx.playerZ - es.z;
     const dist = Math.hypot(dx, dz);

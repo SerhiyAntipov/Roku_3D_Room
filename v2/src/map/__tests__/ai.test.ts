@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 import bunker1 from "../data/bunker1.json";
 import { compileMap } from "../compile";
-import { createEnemyState, findPath, lineOfSight, stepEnemy, type AiConfig, type AiContext } from "../ai";
+import { createEnemyState, findPath, hurtEnemy, lineOfSight, stepEnemy, type AiConfig, type AiContext } from "../ai";
 import type { CompiledMap, MapJson } from "../types";
 
 const KNOWN = ["brick", "testBL", "testTR", "door", "stone", "wood"];
@@ -9,7 +9,7 @@ const map = compileMap(bunker1 as MapJson, { knownTextures: KNOWN, knownItems: [
 const level = map.levels[0];
 const origin = map.origin;
 
-const cfg: AiConfig = { sightRange: 14, attackRange: 7, speed: 1.6, radius: 0.3, reactionS: 0.5, attackDurS: 1.29, shotTimesS: [0.15, 0.57], cooldownS: 0.8, damage: 8, hitBase: 0.9, hitFalloff: 0.08, hitMin: 0.15, pathEveryS: 0.5 };
+const cfg: AiConfig = { sightRange: 14, attackRange: 7, speed: 1.6, radius: 0.3, reactionS: 0.5, attackDurS: 1.29, shotTimesS: [0.15, 0.57], cooldownS: 0.8, damage: 8, hitBase: 0.9, hitFalloff: 0.08, hitMin: 0.15, pathEveryS: 0.5, painS: 0.35 };
 const never = (): boolean => false;
 const cellCenter = (col: number, row: number): { x: number; z: number } => ({ x: origin.x + col + 0.5, z: origin.z + (level.rows - 1 - row) + 0.5 });
 
@@ -104,6 +104,23 @@ describe("stepEnemy", () => {
         expect(es.alerted).toBe(true);
         expect(sawAttack).toBe(true);
         expect(hits.length).toBeGreaterThanOrEqual(2);
+    });
+
+    test("влучання: біль, потім переслідує; при hp 0 помирає й далі лише рахує час", () => {
+        const e = level.enemies[0];
+        const es = createEnemyState(e.x, e.z, 2);
+        expect(hurtEnemy(es, 1)).toBe(false);
+        expect(es.mode).toBe("pain");
+        const ctx = mk(e.x, e.z + 80, []);
+        stepEnemy(es, ctx, cfg, 0.2);
+        expect(es.mode).toBe("pain");
+        stepEnemy(es, ctx, cfg, 0.2);
+        expect(es.mode).toBe("chase");
+        expect(hurtEnemy(es, 1)).toBe(true);
+        expect(es.mode).toBe("dead");
+        stepEnemy(es, ctx, cfg, 0.5);
+        expect(es.t).toBeCloseTo(0.5);
+        expect(hurtEnemy(es, 1)).toBe(false);
     });
 
     test("мертвий не діє", () => {

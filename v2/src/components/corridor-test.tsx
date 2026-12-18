@@ -49,9 +49,9 @@ import { buildFaceGeom, makeSpanResult, MAX_IV, spanVisible } from "../map/spans
 import { loadMap } from "../map/load";
 import type { CompiledMap } from "../map/types";
 import { floorDecalRect } from "../map/decal";
-import { createEnemyState, lineOfSight, stepEnemy } from "../map/ai";
+import { createEnemyState, hurtEnemy, lineOfSight, stepEnemy } from "../map/ai";
 import type { EnemyState } from "../map/ai";
-import { ENEMY_AI, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
+import { ENEMY_AI, ENEMY_DEATH_FRAMES, ENEMY_DEATH_FRAME_S, ENEMY_PAIN_FRAME, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
 import { MUSIC, STATUS_BAR } from "../config/hud";
 import { SFX, SFX_BASE, SFX_FILES, SFX_HEARD_DIST } from "../config/sounds";
 import { AUTO_PICKUP_RANGE, ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
@@ -389,19 +389,12 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             }
             if (best >= 0) {
                 const es = enemyState[best];
-                es.hp -= PLAYER_STATS.playerDamage;
-                es.alerted = true;
-                if (es.mode === "idle") {
-                    es.mode = "chase";
-                    es.t = 0;
-                }
                 msg = "Влучив";
-                playSfx("enemyPain", actorX[best], actorZ[best]);
-                if (es.hp <= 0) {
-                    es.mode = "dead";
-                    actorActive[best] = 0;
+                if (hurtEnemy(es, PLAYER_STATS.playerDamage)) {
                     msg = "Ворога знищено";
                     playSfx("enemyDeath", actorX[best], actorZ[best]);
+                } else {
+                    playSfx("enemyPain", actorX[best], actorZ[best]);
                 }
                 console.log(`[v2] combat hit enemy=${best} hp=${es.hp} dist=${bestZ.toFixed(2)}`);
                 dirty = true;
@@ -920,9 +913,14 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     // Демонстраційний цикл (етап 1): послідовність кадрів і тривалість, с; для кожного ворога зі зсувом у часі
     const fi = (n: (typeof ENEMY_FRAMES)[number]): number => enemyFrameIndex(n);
     const DEMO: [number, number][] = [
+        [fi("idle"), 1.0],
         ...ENEMY_WALK_FRAMES.map((f): [number, number] => [f, 0.09]),
         ...ENEMY_WALK_FRAMES.map((f): [number, number] => [f, 0.09]),
-        ...(["shoot1", "shoot2", "shoot3", "shoot4", "shoot5", "shoot6", "shoot7", "shoot8", "shoot9"] as const).map((n): [number, number] => [fi(n), n === "shoot2" || n === "shoot5" ? 0.12 : 0.15])
+        ...(["shoot1", "shoot2", "shoot3", "shoot4", "shoot5", "shoot6", "shoot7", "shoot8", "shoot9"] as const).map((n): [number, number] => [fi(n), n === "shoot3" || n === "shoot5" ? 0.12 : 0.15]),
+        [fi("idle"), 0.6],
+        [fi(ENEMY_PAIN_FRAME), 0.35],
+        ...ENEMY_DEATH_FRAMES.map((n): [number, number] => [fi(n), ENEMY_DEATH_FRAME_S]),
+        [fi("death7"), 2.0]
     ];
     const DEMO_TOTAL = DEMO.reduce((a, d) => a + d[1], 0);
     const demoFrame = (nowMs: number, a: number): number => {
@@ -943,6 +941,12 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             return demoFrame(nowMs, a);
         }
         const es = enemyState[a];
+        if (es.mode === "dead") {
+            return enemyFrameIndex(ENEMY_DEATH_FRAMES[Math.min(ENEMY_DEATH_FRAMES.length - 1, Math.floor(es.t / ENEMY_DEATH_FRAME_S))]);
+        }
+        if (es.mode === "pain") {
+            return enemyFrameIndex(ENEMY_PAIN_FRAME);
+        }
         if (es.mode === "attack") {
             let tt = es.t;
             for (const sq of SHOOT_SEQ) {
@@ -1152,8 +1156,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             } };
             for (let a = 0; a < ENEMIES.length; a++) {
                 const es = enemyState[a];
-                if (es.mode === "dead") {
-                    continue;
+                if (es.mode === "dead" && es.t > ENEMY_DEATH_FRAMES.length * ENEMY_DEATH_FRAME_S + 0.5) {
+                    continue; // лежить, анімація закінчилась
                 }
                 const ox = es.x;
                 const oz = es.z;
@@ -1174,7 +1178,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                         setActorSpace(SPACES, a, sp);
                     }
                 }
-                if (es.alerted) {
+                if (es.alerted || es.mode === "dead") {
                     dirty = true; // ворог рухається або анімується: перемальовуємо кожен кадр
                 }
             }

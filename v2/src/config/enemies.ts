@@ -15,8 +15,8 @@ export const ENEMY_TYPES: Record<string, EnemyType> = {
 
 export const KNOWN_ENEMIES = Object.keys(ENEMY_TYPES);
 
-/** Кадри: індекс кадру = позиція в масиві. walk0..walk9 цикл ходьби (10 кадрів), shoot1..shoot9 анімація стрільби (shoot2 і shoot5 це постріли зі спалахом), інших кадрів поки немає (падіння, біль, труп додамо, коли буде арт). */
-export const ENEMY_FRAMES = ["walk0", "walk1", "walk2", "walk3", "walk4", "walk5", "walk6", "walk7", "walk8", "walk9", "shoot1", "shoot2", "shoot3", "shoot4", "shoot5", "shoot6", "shoot7", "shoot8", "shoot9"] as const;
+/** Кадри: індекс кадру = позиція в масиві. idle стоїть, pain влучання, walk0..walk9 цикл ходьби, shoot1..shoot9 стрільба (shoot3 і shoot5 це постріли зі спалахом), death1..death7 падіння (death7 лежить). */
+export const ENEMY_FRAMES = ["idle", "pain", "walk0", "walk1", "walk2", "walk3", "walk4", "walk5", "walk6", "walk7", "walk8", "walk9", "shoot1", "shoot2", "shoot3", "shoot4", "shoot5", "shoot6", "shoot7", "shoot8", "shoot9", "death1", "death2", "death3", "death4", "death5", "death6", "death7"] as const;
 export type EnemyFrame = (typeof ENEMY_FRAMES)[number];
 /** Індекси кадрів ходьби по порядку циклу. */
 export const ENEMY_WALK_FRAMES: number[] = ENEMY_FRAMES.map((n, i) => (n.startsWith("walk") ? i : -1)).filter(i => i >= 0);
@@ -40,20 +40,23 @@ export interface EnemyFrameInfo {
     decal: boolean;
 }
 
-export const ENEMY_FRAME_INFO: EnemyFrameInfo[] = ENEMY_FRAMES.map(() => {
-    return { canvasW: 128, canvasH: 256, decal: false };
+export const ENEMY_FRAME_INFO: EnemyFrameInfo[] = ENEMY_FRAMES.map(name => {
+    return { canvasW: name.startsWith("death") ? 256 : 128, canvasH: 256, decal: false };
 });
 
-/** Анімація стрільби: кадр і тривалість, с. Постріли (спалах) у shoot2 і shoot5. */
-export const ENEMY_SHOOT_TIMELINE: { frame: (typeof ENEMY_FRAMES)[number]; dur: number }[] = (["shoot1", "shoot2", "shoot3", "shoot4", "shoot5", "shoot6", "shoot7", "shoot8", "shoot9"] as const).map(frame => ({ frame, dur: frame === "shoot2" || frame === "shoot5" ? 0.12 : 0.15 }));
+/** Анімація стрільби: кадр і тривалість, с. Постріли (спалах) у shoot3 і shoot5. */
+export const ENEMY_SHOOT_TIMELINE: { frame: (typeof ENEMY_FRAMES)[number]; dur: number }[] = (["shoot1", "shoot2", "shoot3", "shoot4", "shoot5", "shoot6", "shoot7", "shoot8", "shoot9"] as const).map(frame => ({ frame, dur: frame === "shoot3" || frame === "shoot5" ? 0.12 : 0.15 }));
 export const ENEMY_WALK_FRAME_S = 0.09; // тривалість кадру ходьби
-/** Кадр спокою: стоїть із опущеною зброєю (остання кадр анімації стрільби, окремого кадру спокою в аркушах немає). */
-export const ENEMY_STAND_FRAME = "shoot9" as const;
+export const ENEMY_STAND_FRAME = "idle" as const;
+export const ENEMY_PAIN_FRAME = "pain" as const;
+/** Падіння: death1..death7, кожен кадр deathFrameS секунд, останній лишається (труп). */
+export const ENEMY_DEATH_FRAMES = ["death1", "death2", "death3", "death4", "death5", "death6", "death7"] as const;
+export const ENEMY_DEATH_FRAME_S = 0.12;
 
 const shotTimes: number[] = [];
 let tAcc = 0;
 for (const s of ENEMY_SHOOT_TIMELINE) {
-    if (s.frame === "shoot2" || s.frame === "shoot5") {
+    if (s.frame === "shoot3" || s.frame === "shoot5") {
         shotTimes.push(tAcc);
     }
     tAcc += s.dur;
@@ -73,7 +76,8 @@ export const ENEMY_AI = {
     hitBase: 0.9,
     hitFalloff: 0.08,
     hitMin: 0.15,
-    pathEveryS: 0.5
+    pathEveryS: 0.5,
+    painS: 0.35
 };
 
 /** Гравець у бою. */

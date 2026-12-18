@@ -26,6 +26,9 @@ ap.add_argument("--preview", default=None)
 ap.add_argument("--prefix", default="walk", help="префікс імен кадрів (walk, shoot, ...)")
 ap.add_argument("--skip", default="", help="індекси кадрів листа, які не імпортувати (через кому)")
 ap.add_argument("--scale", type=float, default=None, help="масштаб (за замовчуванням за медіаною висот листа); для узгодження листів брати масштаб ходьби 0.809")
+ap.add_argument("--names", default=None, help="імена кадрів листа по порядку через кому (- = пропустити), напр. idle,pain,death1,...; за замовчуванням <prefix><індекс>")
+ap.add_argument("--rowh", type=int, default=300, help="висота ряду листа для впорядкування постатей (px)")
+ap.add_argument("--count", type=int, default=10, help="очікувана кількість постатей")
 ap.add_argument("--derive", action="store_true", help="вивести відсутні кадри (idle, aim, shoot, pain, death, corpse) із walk0: лише для листа ходьби")
 a = ap.parse_args()
 
@@ -61,8 +64,8 @@ for y in range(H):
                             q.append((yy, xx))
             if cnt > 1500:
                 boxes.append((n, x0, y0, x1, y1))
-boxes.sort(key=lambda b: (b[2] // 300, b[1]))  # ряд за рядом, зліва направо
-assert len(boxes) == 10, f"очікувалось 10 постатей, знайдено {len(boxes)}"
+boxes.sort(key=lambda b: (b[2] // a.rowh, b[1]))  # ряд за рядом, зліва направо
+assert len(boxes) == a.count, f"очікувалось {a.count} постатей, знайдено {len(boxes)}"
 
 heights = [b[4] - b[2] + 1 for b in boxes]
 scale = a.scale if a.scale is not None else 224.0 / float(np.median(heights))
@@ -88,11 +91,14 @@ for i, (label, x0, y0, x1, y1) in enumerate(boxes):
     bb = im.getchannel("A").getbbox()
     im = im.crop(bb)
     im = im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))), Image.LANCZOS)
-    canvas = Image.new("RGBA", (128, 256), (0, 0, 0, 0))
-    canvas.alpha_composite(im, (64 - im.width // 2, 248 - im.height))
-    if str(i) in a.skip.split(","):
+    names = a.names.split(",") if a.names else None
+    name = names[i] if names else f"{a.prefix}{i}"
+    if str(i) in a.skip.split(",") or name == "-":
         continue
-    frames[f"{a.prefix}{i}"] = canvas
+    cw = 256 if name.startswith("death") else 128  # лежачі кадри падіння на ширшому полотні того самого масштабу
+    canvas = Image.new("RGBA", (cw, 256), (0, 0, 0, 0))
+    canvas.alpha_composite(im, (cw // 2 - im.width // 2, 248 - im.height))
+    frames[name] = canvas
 
 idle = frames.get("walk0", next(iter(frames.values()))).copy()
 if a.derive:
