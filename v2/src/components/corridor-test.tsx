@@ -40,7 +40,7 @@ import {
 import { ACTION_MESSAGE_MS, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
 import type { HoldAction, PressAction } from "../config/controls";
 import { moveWithCollision } from "../map/collision";
-import { buildFaceGeom, makeSpanResult, spanVisible } from "../map/spans";
+import { buildFaceGeom, makeSpanResult, MAX_IV, spanVisible } from "../map/spans";
 import { loadMap } from "../map/load";
 import type { CompiledMap } from "../map/types";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
@@ -328,7 +328,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     };
 
     /** Малює комірку на рівні `level` (межі рівномірні за світовою довжиною). */
-    const drawCell = (ci: number, wantLevel: number, x0: number, z0: number, x1: number, z1: number): void => {
+    const drawCell = (ci: number, wantLevel: number, sr: number, x0: number, z0: number, x1: number, z1: number): void => {
         const ni = CELL_NAME[ci];
         // Якщо пул потрібного рівня повний, грань падає на грубіший рівень, потім на тонший; викидається лише без місця взагалі
         let level = wantLevel;
@@ -363,16 +363,32 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             if (k > 0) {
                 const si = (k - 1) * cap + slot;
                 const node = nd[si] as DomNode;
-                const wd = left - prevLeft;
-                if (ok && prevOk && wd > 0 && left > 0 && prevLeft < SCREEN_WIDTH) {
+                // Видима частина смуги: найбільший перетин із видимими підінтервалами грані (що закрито ближчими, не малюється)
+                let vl = 0;
+                let vr = 0;
+                if (ok && prevOk && left > prevLeft) {
+                    let best = 0.5;
+                    const ivBase = sr * MAX_IV;
+                    for (let q = 0; q < spanRes.ivCount[sr]; q++) {
+                        const lo = Math.max(spanRes.ivS[ivBase + q], prevLeft);
+                        const hi = Math.min(spanRes.ivE[ivBase + q], left);
+                        if (hi - lo > best) {
+                            best = hi - lo;
+                            vl = lo;
+                            vr = hi;
+                        }
+                    }
+                }
+                if (vr > vl) {
                     if (!sh[si]) {
                         setProp(node, "visible", true);
                         sh[si] = true;
                     }
                     const h = (FOV * ROOM_HEIGHT_WORLD * WALL_CELL) / ((prevZ + sz) / 2);
-                    setProp(node, "width", wd + SEAM_OVERLAP_PX);
+                    // шов закриваємо надлишком лише з правого боку незрізаної смуги; зрізана по межі ближньої грані не вилазить на неї
+                    setProp(node, "width", vr - vl + (vr >= left - 1e-3 ? SEAM_OVERLAP_PX : 0));
                     setProp(node, "height", h);
-                    setProp(node, "translation", [prevLeft, CY - h / 2]);
+                    setProp(node, "translation", [vl, CY - h / 2]);
                     visibleCount++;
                 } else if (sh[si]) {
                     setProp(node, "visible", false);
@@ -508,7 +524,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 }
                 cur[ci] = desired;
                 cellsPerLevel[desired]++;
-                drawCell(ci, desired, x0, z0, x1, z1);
+                drawCell(ci, desired, fi, x0, z0, x1, z1);
             }
         }
         prevCount = spanRes.count;

@@ -73,10 +73,26 @@ export interface SpanResult {
     sx0: Float32Array;
     sx1: Float32Array;
     visPx: Float32Array;
+    /** Видимі підінтервали екранних x грані r: ivS/ivE[r * MAX_IV .. r * MAX_IV + ivCount[r]). Інтервали різних граней не перетинаються. */
+    ivCount: Uint8Array;
+    ivS: Float32Array;
+    ivE: Float32Array;
 }
 
+/** Найбільше видимих підінтервалів на грань (колони перед стіною дають кілька). */
+export const MAX_IV = 6;
+
 export function makeSpanResult(n: number): SpanResult {
-    return { faces: new Int32Array(n), count: 0, sx0: new Float32Array(n), sx1: new Float32Array(n), visPx: new Float32Array(n) };
+    return {
+        faces: new Int32Array(n),
+        count: 0,
+        sx0: new Float32Array(n),
+        sx1: new Float32Array(n),
+        visPx: new Float32Array(n),
+        ivCount: new Uint8Array(n),
+        ivS: new Float32Array(n * MAX_IV),
+        ivE: new Float32Array(n * MAX_IV)
+    };
 }
 
 // робочі буфери (без виділення пам'яті щокадру)
@@ -84,9 +100,14 @@ let candIdx = new Int32Array(0);
 let candDist = new Float64Array(0);
 let candA = new Float64Array(0);
 let candB = new Float64Array(0);
+let candBucket = new Int32Array(0);
+let order = new Int32Array(0);
+const bucketCount = new Int32Array(130);
 const COV_MAX = 256;
 const cov = new Float64Array(COV_MAX * 2);
 const covTmp = new Float64Array(COV_MAX * 2);
+const tmpS = new Float64Array(MAX_IV + 1);
+const tmpE = new Float64Array(MAX_IV + 1);
 
 export function spanVisible(g: FaceGeom, camX: number, camZ: number, yaw: number, o: SpanOptions, out: SpanResult): void {
     if (candIdx.length < g.count) {
@@ -94,6 +115,8 @@ export function spanVisible(g: FaceGeom, camX: number, camZ: number, yaw: number
         candDist = new Float64Array(g.count);
         candA = new Float64Array(g.count);
         candB = new Float64Array(g.count);
+        candBucket = new Int32Array(g.count);
+        order = new Int32Array(g.count);
     }
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
@@ -148,44 +171,64 @@ export function spanVisible(g: FaceGeom, camX: number, camZ: number, yaw: number
         candB[nc] = hi;
         nc++;
     }
-    // 2. сортування вставками за відстанню (кандидатів небагато; майже відсортовано не буває, але n мале)
+    // 2. сортування за відстанню: спершу відра по 0.5 клітинки (лінійно), потім догладка вставками (майже відсортовано)
+    const B = 128;
+    bucketCount.fill(0);
+    for (let i = 0; i < nc; i++) {
+        const b = Math.min(B - 1, Math.floor(Math.sqrt(candDist[i]) * 2));
+        candBucket[i] = b;
+        bucketCount[b + 1]++;
+    }
+    for (let b = 1; b <= B; b++) {
+        bucketCount[b] += bucketCount[b - 1];
+    }
+    for (let i = 0; i < nc; i++) {
+        order[bucketCount[candBucket[i]]++] = i;
+    }
     for (let i = 1; i < nc; i++) {
-        const fi = candIdx[i];
-        const di = candDist[i];
-        const ai = candA[i];
-        const bi = candB[i];
+        const oi = order[i];
+        const di = candDist[oi];
         let j = i - 1;
-        while (j >= 0 && candDist[j] > di) {
-            candIdx[j + 1] = candIdx[j];
-            candDist[j + 1] = candDist[j];
-            candA[j + 1] = candA[j];
-            candB[j + 1] = candB[j];
+        while (j >= 0 && candDist[order[j]] > di) {
+            order[j + 1] = order[j];
             j--;
         }
-        candIdx[j + 1] = fi;
-        candDist[j + 1] = di;
-        candA[j + 1] = ai;
-        candB[j + 1] = bi;
+        order[j + 1] = oi;
     }
     // 3. від ближньої до дальньої: віднімаємо закрите, додаємо до закритого
     let nk = 0; // кількість закритих інтервалів
     let covered = 0;
     out.count = 0;
-    for (let i = 0; i < nc && covered < W - 1e-6; i++) {
+    for (let oi = 0; oi < nc && covered < W - 1e-6; oi++) {
+        const i = order[oi];
         const a = Math.max(0, candA[i]);
         const b = Math.min(W, candB[i]);
-        // видима довжина = b - a мінус перетин із закритими
-        let vis = b - a;
-        for (let k = 0; k < nk; k++) {
-            const s = cov[2 * k];
-            const e = cov[2 * k + 1];
-            if (e <= a) {
+        // видимі підінтервали [a, b] без уже закритих; vis їхня сумарна ширина
+        let vis = 0;
+        let m = 0;
+        let cur = a;
+        for (let k = 0; k < nk && cur < b; k++) {
+            const cs = cov[2 * k];
+            const ce = cov[2 * k + 1];
+            if (ce <= cur) {
                 continue;
             }
-            if (s >= b) {
+            if (cs >= b) {
                 break;
             }
-            vis -= Math.min(b, e) - Math.max(a, s);
+            if (cs > cur && m < MAX_IV) {
+                tmpS[m] = cur;
+                tmpE[m] = cs;
+                m++;
+                vis += cs - cur;
+            }
+            cur = Math.max(cur, ce);
+        }
+        if (cur < b && m < MAX_IV) {
+            tmpS[m] = cur;
+            tmpE[m] = b;
+            m++;
+            vis += b - cur;
         }
         if (vis >= minPx) {
             const r = out.count++;
@@ -193,6 +236,11 @@ export function spanVisible(g: FaceGeom, camX: number, camZ: number, yaw: number
             out.sx0[r] = candA[i];
             out.sx1[r] = candB[i];
             out.visPx[r] = vis;
+            out.ivCount[r] = m;
+            for (let q = 0; q < m; q++) {
+                out.ivS[r * MAX_IV + q] = tmpS[q];
+                out.ivE[r * MAX_IV + q] = tmpE[q];
+            }
         }
         if (vis > 1e-6) {
             // злиття [a, b] у закриті інтервали

@@ -2,7 +2,7 @@
 import bunker1 from "../data/bunker1.json";
 import { compileMap } from "../compile";
 import { buildFaceIndex, castVisibleFaces } from "../visibility";
-import { buildFaceGeom, makeSpanResult, spanVisible } from "../spans";
+import { buildFaceGeom, makeSpanResult, MAX_IV, spanVisible } from "../spans";
 import type { CompiledMap, MapJson } from "../types";
 
 const map = compileMap(bunker1 as MapJson, { knownTextures: ["brick", "testBL", "testTR", "door"] }).map as CompiledMap;
@@ -67,6 +67,30 @@ describe("буфер перекриття (spans): точна видимість
             }
         }
         expect(total).toBeLessThanOrEqual(1280 + 1e-3);
+    });
+
+    test("видимі підінтервали: сума = видима ширина, у межах грані, між гранями не перетинаються", () => {
+        for (const [x, z, deg] of [[23.11, 11.69, -1.9], [23.51, 11.39, -13.8], [5.2, 7.01, -97.5], [40.5, 20.1, -145]]) {
+            spanVisible(geom, x, z, (deg * Math.PI) / 180, { cx: 640, fov: 700, width: 1280, near: 0.1, maxDist: 60 }, res);
+            const all: [number, number][] = [];
+            for (let r = 0; r < res.count; r++) {
+                let sum = 0;
+                for (let q = 0; q < res.ivCount[r]; q++) {
+                    const a = res.ivS[r * MAX_IV + q];
+                    const b = res.ivE[r * MAX_IV + q];
+                    expect(b).toBeGreaterThan(a);
+                    expect(a).toBeGreaterThanOrEqual(Math.max(0, res.sx0[r]) - 1e-3);
+                    expect(b).toBeLessThanOrEqual(Math.min(1280, res.sx1[r]) + 1e-3);
+                    sum += b - a;
+                    all.push([a, b]);
+                }
+                expect(sum).toBeCloseTo(res.visPx[r], 3);
+            }
+            all.sort((p, q) => p[0] - q[0]);
+            for (let i = 1; i < all.length; i++) {
+                expect(all[i][0]).toBeGreaterThanOrEqual(all[i - 1][1] - 1e-3);
+            }
+        }
     });
 
     test("колона закриває стіну за собою: лівий орієнтир (19,10) не серед видимих, закритий-за-колоною блок не потрапляє", () => {
