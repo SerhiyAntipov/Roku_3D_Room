@@ -46,12 +46,10 @@ def tex_name(kind: str) -> str:
         return f"door{frame}_{size}" if size in door_sizes else f"wall_brick{frame}_{size}"
     if kind == "brick":
         return f"wall_brick{frame}_{size}"
-    if kind in ("stone", "wood"):
-        return f"wall_{kind}{frame}_{size}"
-    return f"wall_test_bl{frame}_{size}" if kind == "testBL" else f"wall_test_tr{frame}_{size}"
+    return f"wall_{kind}{frame}_{size}"
 
 
-KNOWN = {"brick", "testBL", "testTR", "door", "stone", "wood"}  # як KNOWN_TEXTURES у v2/src/room/corridor.ts
+KNOWN = {"brick", "door", "stone", "wood"}  # як KNOWN_TEXTURES у v2/src/room/corridor.ts
 cdn = Path(a.cdn)
 missing = [f"невідомий id текстури: {k}" for k in sorted(used - KNOWN)]
 used = used & KNOWN

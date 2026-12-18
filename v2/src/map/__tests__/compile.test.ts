@@ -69,20 +69,20 @@ describe("compileMap: коридор (перша карта)", () => {
 
     test("текстури комірок: лінійка, двері, торцева стіна", () => {
         const { left, right, end, entry } = main();
-        // ліва: лінійка (testBL) кожна 4-та комірка, двері в комірці 5 (площина урівень зі стіною)
-        expect(left.kinds[0]).toBe("testBL");
-        expect(left.kinds[4]).toBe("testBL");
-        expect(left.kinds[8]).toBe("testBL");
+        // ліва: цегла, двері в комірці 5 (площина урівень зі стіною)
+        expect(left.kinds[0]).toBe("brick");
+        expect(left.kinds[4]).toBe("brick");
+        expect(left.kinds[8]).toBe("brick");
         expect(left.kinds[5]).toBe("door");
         expect(left.doors[5]).toBe(true);
         expect(left.doors.filter(Boolean)).toHaveLength(1);
         // права від далекого кінця: лінійка 0, 4, 8, двері в комірці 9
-        expect(right.kinds[0]).toBe("testBL");
-        expect(right.kinds[4]).toBe("testBL");
-        expect(right.kinds[8]).toBe("testBL");
+        expect(right.kinds[0]).toBe("brick");
+        expect(right.kinds[4]).toBe("brick");
+        expect(right.kinds[8]).toBe("brick");
         expect(right.kinds[9]).toBe("door");
-        // торцева: двері (площина на межі z = 12) і testTR
-        expect(end.kinds).toEqual(["door", "testTR"]);
+        // торцева: двері (площина на межі z = 12) і цегла
+        expect(end.kinds).toEqual(["door", "brick"]);
         // вхідна: цегла
         expect(entry.kinds).toEqual(["brick", "brick"]);
     });

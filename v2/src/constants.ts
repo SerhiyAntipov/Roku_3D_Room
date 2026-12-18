@@ -10,7 +10,7 @@ export const ARTS_BASE_URL = "http://192.168.0.100/cdn/v_1_0_1_3D_Room/";
 // export const ARTS_BASE_URL = "https://cdn.slotstv.xyz/games/slots1/v_1_0_1_3D_Room/";
 export const RETRY_FILE_DOWNLOAD_NUM = 3;
 // Версія арт-файлів: додається до URL як ?v=. Roku кешує навіть невдалі відповіді (404) за URL, тому після зміни/додавання файлів на CDN версію треба збільшувати.
-export const ASSET_VERSION = "28";
+export const ASSET_VERSION = "30";
 // Карта, що вантажиться з CDN: ARTS_BASE_URL + maps/<MAP_NAME>.json (вбудована bunker1 запасна, якщо CDN недоступний).
 export const MAP_NAME = "bunker1";
 // Тест: брати копії текстур із червоною рамкою 5 px по периметру комірки (wall_*_frame_*, door_frame_*), щоб бачити межі блоків.

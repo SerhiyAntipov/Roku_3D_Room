@@ -53,6 +53,7 @@ import { createEnemyState, lineOfSight, stepEnemy } from "../map/ai";
 import type { EnemyState } from "../map/ai";
 import { ENEMY_AI, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
 import { MUSIC, STATUS_BAR } from "../config/hud";
+import { SFX, SFX_BASE, SFX_FILES, SFX_HEARD_DIST } from "../config/sounds";
 import { AUTO_PICKUP_RANGE, ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
 
@@ -271,6 +272,28 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }, ACTION_MESSAGE_MS);
     };
 
+    /** Звукові ефекти: вузли SoundEffect по файлах; подія з SFX, звук світу гасне з відстанню від камери. */
+    const sfxNodes: Record<string, DomNode | undefined> = {};
+    const playSfx = (event: string, wx?: number, wz?: number): void => {
+        const def = SFX[event];
+        if (def === undefined) {
+            return;
+        }
+        let vol = def.volume;
+        if (wx !== undefined && wz !== undefined) {
+            vol *= Math.max(0, 1 - Math.hypot(wx - curX, wz - curZ) / SFX_HEARD_DIST);
+            if (vol < 5) {
+                return;
+            }
+        }
+        const node = sfxNodes[def.files[Math.floor(Math.random() * def.files.length)]];
+        if (node !== undefined) {
+            setProp(node, "volume", Math.round(vol));
+            setProp(node, "control", "stop");
+            setProp(node, "control", "play");
+        }
+    };
+
     const showStats = (): void => {
         const hp = Math.max(0, Math.round(playerHp));
         setVScore(String(score).padStart(6, "0"));
@@ -310,6 +333,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
         playerHp -= damage;
         flash(hurtNode, 120);
+        playSfx(playerHp <= 0 ? "playerDeath" : "playerPain");
         console.log(`[v2] combat playerHit damage=${damage} hp=${playerHp}`);
         if (playerHp <= 0) {
             playerDead = true;
@@ -334,12 +358,14 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
         if (!auto && playerAmmo <= 0) {
             say("Немає патронів");
+            playSfx("dryFire");
             return;
         }
         if (!auto) {
             playerAmmo--;
         }
         console.log(`[v2] action shoot ammo=${playerAmmo}`);
+        playSfx("shoot");
         flash(flashNode, SHOOT.flashMs);
         let msg = "Постріл";
         if (!auto) {
@@ -370,10 +396,12 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                     es.t = 0;
                 }
                 msg = "Влучив";
+                playSfx("enemyPain", actorX[best], actorZ[best]);
                 if (es.hp <= 0) {
                     es.mode = "dead";
                     actorActive[best] = 0;
                     msg = "Ворога знищено";
+                    playSfx("enemyDeath", actorX[best], actorZ[best]);
                 }
                 console.log(`[v2] combat hit enemy=${best} hp=${es.hp} dist=${bestZ.toFixed(2)}`);
                 dirty = true;
@@ -413,6 +441,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
         const id = DOORS[best].id;
         doorCellOpen[id] = !doorCellOpen[id];
+        playSfx("door", DOORS[best].x, DOORS[best].z);
         dirty = true;
         traceFrames = 10;
         console.log(`[v2] action openDoor door=${id} open=${doorCellOpen[id]} dist=${bestDist.toFixed(2)}`);
@@ -439,6 +468,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             if (!doorCellOpen[i]) {
                 if (near <= openR2) {
                     doorCellOpen[i] = true;
+                    playSfx("door", dx, dz);
                     doorFarT[i] = 0;
                     dirty = true;
                     console.log(`[v2] autoDoor open door=${i}`);
@@ -447,6 +477,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 doorFarT[i] += dtS;
                 if (doorFarT[i] >= AUTO_DOORS.closeDelayS) {
                     doorCellOpen[i] = false;
+                    playSfx("door", dx, dz);
                     doorFarT[i] = 0;
                     dirty = true;
                     console.log(`[v2] autoDoor close door=${i}`);
@@ -470,6 +501,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         } else if (type === "medkit") {
             playerHp = Math.min(PLAYER_STATS.hp, playerHp + PLAYER_STATS.healPerMedkit);
         }
+        playSfx(type === "ammo" ? "pickAmmo" : type === "medkit" ? "pickHealth" : "pickCoin");
         showStats();
         say(`Підібрано: ${ITEM_TYPES[type]?.label ?? type} (${collected[type]})`);
     };
@@ -520,6 +552,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
 
     const toggleMusic = (): void => {
         setMusicOn(!musicOn());
+        playSfx("menuToggle");
         say(musicOn() ? "Музика: увімкнена" : "Музика: вимкнена");
         console.log(`[v2] action toggleMusic on=${musicOn()}`);
     };
@@ -1113,6 +1146,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 const di = DOOR_CELLS.findIndex(d => d.col === col && d.row === row);
                 if (di >= 0 && !doorCellOpen[di]) {
                     doorCellOpen[di] = true;
+                    playSfx("door", MAP.origin.x + col + 0.5, MAP.origin.z + (LEVEL.rows - 1 - row) + 0.5);
                     dirty = true;
                 }
             } };
@@ -1123,7 +1157,15 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 }
                 const ox = es.x;
                 const oz = es.z;
+                const wasAlerted = es.alerted;
+                const shotsBefore = es.mode === "attack" ? es.shots : 0;
                 stepEnemy(es, ctx, ENEMY_AI, dt);
+                if (!wasAlerted && es.alerted) {
+                    playSfx("enemyNotice", es.x, es.z);
+                }
+                if (es.mode === "attack" && es.shots > shotsBefore) {
+                    playSfx("enemyShot", es.x, es.z);
+                }
                 if (es.x !== ox || es.z !== oz) {
                     actorX[a] = es.x;
                     actorZ[a] = es.z;
@@ -1459,6 +1501,15 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 width={SCREEN_WIDTH}
                 height={60}
             />
+            {SFX_FILES.map(file => (
+                <soundEffect
+                    ref={(n: DomNode) => {
+                        sfxNodes[file] = n;
+                    }}
+                    uri={`${ARTS_BASE_URL}${SFX_BASE}${file}.wav?v=${ASSET_VERSION}`}
+                    volume={50}
+                />
+            ))}
             <audio
                 content={<contentNode url={`${ARTS_BASE_URL}${MUSIC.uri}?v=${ASSET_VERSION}`} streamFormat="wav" />}
                 loop={true}

@@ -8,10 +8,10 @@ import { KNOWN_ITEMS } from "../config/items";
 import type { CompiledLevel, CompiledMap, MapJson } from "../map/types";
 import { DOOR_TEX_SIZES, TEX_FRAME_TEST, WALL_TEX_H_PX, WALL_TEX_W_PX } from "../constants";
 
-export type TexKind = "brick" | "testBL" | "testTR" | "door" | "stone" | "wood";
+export type TexKind = "brick" | "door" | "stone" | "wood";
 
 /** Допустимі id текстур у картах (легенда `wall`/`door`). */
-export const KNOWN_TEXTURES: TexKind[] = ["brick", "testBL", "testTR", "door", "stone", "wood"];
+export const KNOWN_TEXTURES: TexKind[] = ["brick", "door", "stone", "wood"];
 
 export interface WallDef {
     ax: number;
@@ -111,7 +111,7 @@ export function texName(kind: TexKind): string {
     const size = `${W}x${H}`;
     if (W === 64 && H === 64) {
         // старий формат імен для висоти кімнати 1 (дверей цього розміру немає)
-        return kind === "brick" || kind === "door" ? "wall_brick_64" : "wall_test_64";
+        return "wall_brick_64";
     }
     const f = TEX_FRAME_TEST ? "_frame" : ""; // тестові копії з червоною рамкою
     if (kind === "door") {
@@ -121,8 +121,5 @@ export function texName(kind: TexKind): string {
     if (kind === "brick") {
         return `wall_brick${f}_${size}`;
     }
-    if (kind === "stone" || kind === "wood") {
-        return `wall_${kind}${f}_${size}`;
-    }
-    return kind === "testBL" ? `wall_test_bl${f}_${size}` : `wall_test_tr${f}_${size}`;
+    return `wall_${kind}${f}_${size}`;
 }
