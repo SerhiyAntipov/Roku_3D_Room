@@ -20,7 +20,7 @@ export interface LoadResult {
 }
 
 /** Завантажує, розбирає й компілює карту. Ніколи не кидає виняток: помилка повертається в `error`. */
-export async function loadMap(url: string, knownTextures: string[], fetchFn: FetchLike, timeoutMs = 8000, knownItems?: string[]): Promise<LoadResult> {
+export async function loadMap(url: string, knownTextures: string[], fetchFn: FetchLike, timeoutMs = 8000, knownItems?: string[], knownEnemies?: string[]): Promise<LoadResult> {
     let text: string;
     try {
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -50,7 +50,7 @@ export async function loadMap(url: string, knownTextures: string[], fetchFn: Fet
     if (typeof json !== "object" || json === null || !Array.isArray((json as MapJson).levels) || typeof (json as MapJson).legend !== "object") {
         return { error: "JSON не схожий на карту (немає levels / legend)", issues: [] };
     }
-    const res = compileMap(json as MapJson, { knownTextures, knownItems });
+    const res = compileMap(json as MapJson, { knownTextures, knownItems, knownEnemies });
     if (res.map === undefined) {
         const first = res.issues.find(i => i.severity === "error");
         return { error: `карта некоректна: ${first?.message ?? "невідома помилка"}`, issues: res.issues };

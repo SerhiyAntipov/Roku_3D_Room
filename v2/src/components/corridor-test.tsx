@@ -48,6 +48,8 @@ import { buildSpaces, spaceAt } from "../map/spaces";
 import { buildFaceGeom, makeSpanResult, MAX_IV, spanVisible } from "../map/spans";
 import { loadMap } from "../map/load";
 import type { CompiledMap } from "../map/types";
+import { floorDecalRect } from "../map/decal";
+import { ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
 import { ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
 
@@ -106,7 +108,18 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         itemHalf[i] = (ITEM_TYPES[it.type]?.width ?? 0.4) / 2;
     });
     const collected: Record<string, number> = {};
-    const spanRes = makeSpanResult(GEOM.count, ITEMS.length);
+    // Вороги: позиції (поки статичні), півширина для буфера перекриття; етап 1: демонстраційний цикл кадрів, без ШІ
+    const ENEMIES = LEVEL.enemies;
+    const actorX = new Float64Array(ENEMIES.length);
+    const actorZ = new Float64Array(ENEMIES.length);
+    const actorHalf = new Float64Array(ENEMIES.length);
+    const actorActive = new Uint8Array(ENEMIES.length).fill(1);
+    ENEMIES.forEach((en, a) => {
+        actorX[a] = en.x;
+        actorZ[a] = en.z;
+        actorHalf[a] = (ENEMY_TYPES[en.type]?.width ?? 0.8) / 2;
+    });
+    const spanRes = makeSpanResult(GEOM.count, ITEMS.length + ENEMIES.length);
     const SPACES = buildSpaces(LEVEL, MAP.origin, GEOM);
     // зони з власним кольором: простір за точкою з конфігу
     const ZONE_OF_SPACE = new Map<number, ZoneTint>();
@@ -574,6 +587,9 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         for (let r = spanRes.spriteCount - 1; r >= 0; r--) {
             // від дальнього до ближнього: слоти заповнюються в цьому порядку, ближчі малюються пізніше
             const it = spanRes.spriteIds[r];
+            if (it >= ITEMS.length) {
+                continue; // ворог, його малює drawEnemies
+            }
             const t = itemTypeIdx[it];
             if (t < 0) {
                 continue;
@@ -666,6 +682,148 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
     };
 
+    // --- Вороги: ENEMY_SLOTS слотів на тип; у слоті по ENEMY_STRIPS смуг на кожен із кадрів (ENEMY_FRAMES), показується один кадр ---
+    const ENEMY_TYPE_KEYS = Object.keys(ENEMY_TYPES);
+    const enemyTypeIdx = ENEMIES.map(en => ENEMY_TYPE_KEYS.indexOf(en.type));
+    const NF = ENEMY_FRAMES.length;
+    const enemyNodes: (DomNode | undefined)[][][][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOTS }, () => Array.from({ length: NF }, () => new Array(ENEMY_STRIPS).fill(undefined))));
+    const enemyShown: boolean[][][][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOTS }, () => Array.from({ length: NF }, () => new Array(ENEMY_STRIPS).fill(false))));
+    const enemyVals: Int32Array[][][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOTS }, () => Array.from({ length: NF }, () => new Int32Array(ENEMY_STRIPS * 4).fill(NO_VAL))));
+    const enemyShadowNodes: (DomNode | undefined)[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOTS).fill(undefined));
+    const enemyShadowShown: boolean[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOTS).fill(false));
+    const enemyShadowVals: Int32Array[][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOTS }, () => new Int32Array(4).fill(NO_VAL)));
+    const enemyFrameShown: number[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOTS).fill(-1)); // який кадр слота зараз показаний
+    const enemyUsed: number[] = ENEMY_TYPE_KEYS.map(() => 0);
+    const enemyUsedPrev: number[] = ENEMY_TYPE_KEYS.map(() => 0);
+    // Демонстраційний цикл (етап 1): послідовність кадрів і тривалість, с; для кожного ворога зі зсувом у часі
+    const DEMO: [number, number][] = [[0, 1.0], [1, 0.25], [2, 0.25], [1, 0.25], [2, 0.25], [3, 0.6], [4, 0.15], [3, 0.3], [0, 0.8], [5, 0.3], [6, 0.2], [7, 0.2], [8, 0.2], [9, 2.0]];
+    const DEMO_TOTAL = DEMO.reduce((a, d) => a + d[1], 0);
+    const demoFrame = (nowMs: number, a: number): number => {
+        let t = ((nowMs / 1000 + a * 1.7) % DEMO_TOTAL + DEMO_TOTAL) % DEMO_TOTAL;
+        for (const [f, dur] of DEMO) {
+            if (t < dur) {
+                return f;
+            }
+            t -= dur;
+        }
+        return 0;
+    };
+    const hideEnemyFrame = (t: number, slot: number, f: number): void => {
+        for (let k = 0; k < ENEMY_STRIPS; k++) {
+            const nd = enemyNodes[t][slot][f][k];
+            if (nd !== undefined && enemyShown[t][slot][f][k]) {
+                setProp(nd, "visible", false);
+                enemyShown[t][slot][f][k] = false;
+            }
+        }
+    };
+    const drawEnemies = (nowMs: number, cyv: number, syv: number, camX: number, camZ: number): void => {
+        enemyUsed.fill(0);
+        for (let r = spanRes.spriteCount - 1; r >= 0; r--) {
+            const id = spanRes.spriteIds[r];
+            if (id < ITEMS.length) {
+                continue; // предмет, не ворог
+            }
+            const a = id - ITEMS.length;
+            const t = enemyTypeIdx[a];
+            if (t < 0 || enemyUsed[t] >= ENEMY_SLOTS) {
+                continue;
+            }
+            const ty = ENEMY_TYPES[ENEMIES[a].type];
+            const dx = actorX[a] - camX;
+            const dz = actorZ[a] - camZ;
+            const zs = dx * syv + dz * cyv;
+            if (zs <= NEAR_PLANE || zs > ENEMY_MAX_DIST) {
+                continue;
+            }
+            const slot = enemyUsed[t]++;
+            const frame = demoFrame(nowMs, a);
+            const sxc = CX + ((dx * cyv - dz * syv) / zs) * FOV;
+            const finfo = ENEMY_FRAME_INFO[frame];
+            const wPx = (FOV * ty.width * (finfo.canvasW / 128)) / zs; // масштаб однаковий для всіх кадрів: 128 px полотна = ty.width
+            const hPx = (FOV * ty.height * (finfo.canvasH / 256)) / zs;
+            const walking = frame === 1 || frame === 2;
+            const bobW = walking ? 0.03 * Math.abs(Math.sin(nowMs / 130 + a)) : 0;
+            const yFloor = CY + (FOV * CAM_H) / zs - (bobW * FOV) / zs;
+            const decal = finfo.decal;
+            // лежачий труп: декаль на підлозі з перспективою (ширина 1/z, глибина 1/z²), стоячі кадри: білборд
+            const dRect = decal ? floorDecalRect(zs, sxc, ENEMY_DECAL.width, ENEMY_DECAL.depth, CAM_H, FOV, CY, NEAR_PLANE) : undefined;
+            const wDraw = dRect !== undefined ? dRect.width : wPx;
+            const top = dRect !== undefined ? Math.round(dRect.top) : Math.round(yFloor - ENEMY_BASE_ROW * hPx);
+            const hI = dRect !== undefined ? Math.round(dRect.height) : Math.round(hPx);
+            // тінь на підлозі під ногами (для декалі не потрібна)
+            const sNode = decal ? undefined : enemyShadowNodes[t][slot];
+            if (decal && enemyShadowShown[t][slot] && enemyShadowNodes[t][slot] !== undefined) {
+                setProp(enemyShadowNodes[t][slot] as DomNode, "visible", false);
+                enemyShadowShown[t][slot] = false;
+            }
+            if (sNode !== undefined) {
+                const wS = wPx * 0.8;
+                const d = 0.6;
+                const yN = CY + (FOV * CAM_H) / Math.max(NEAR_PLANE + 0.01, zs - d / 2);
+                const yF = CY + (FOV * CAM_H) / (zs + d / 2);
+                const sl = Math.round(sxc - wS / 2);
+                const srr = Math.round(sxc + wS / 2);
+                if (srr > 0 && sl < SCREEN_WIDTH && clipToSprite(r, sl, srr)) {
+                    if (!enemyShadowShown[t][slot]) {
+                        setProp(sNode, "visible", true);
+                        enemyShadowShown[t][slot] = true;
+                    }
+                    putItem(sNode, enemyShadowVals[t][slot], 0, clipLo, Math.round(yF), clipHi - clipLo, Math.max(2, Math.round(yN - yF)));
+                } else if (enemyShadowShown[t][slot]) {
+                    setProp(sNode, "visible", false);
+                    enemyShadowShown[t][slot] = false;
+                }
+            }
+            // кадр змінився: ховаємо смуги попереднього
+            const prevF = enemyFrameShown[t][slot];
+            if (prevF !== frame) {
+                if (prevF >= 0) {
+                    hideEnemyFrame(t, slot, prevF);
+                }
+                enemyFrameShown[t][slot] = frame;
+            }
+            const left0 = sxc - wDraw / 2;
+            for (let k = 0; k < ENEMY_STRIPS; k++) {
+                const node = enemyNodes[t][slot][frame][k];
+                if (node === undefined) {
+                    continue;
+                }
+                const l = Math.round(left0 + (k * wDraw) / ENEMY_STRIPS);
+                const rr = Math.round(left0 + ((k + 1) * wDraw) / ENEMY_STRIPS);
+                if (rr > l && rr > 0 && l < SCREEN_WIDTH && clipToSprite(r, l, rr)) {
+                    if (!enemyShown[t][slot][frame][k]) {
+                        setProp(node, "visible", true);
+                        enemyShown[t][slot][frame][k] = true;
+                    }
+                    putItem(node, enemyVals[t][slot][frame], k * 4, clipLo, top, clipHi - clipLo, hI);
+                    visibleCount++;
+                } else if (enemyShown[t][slot][frame][k]) {
+                    setProp(node, "visible", false);
+                    enemyShown[t][slot][frame][k] = false;
+                }
+            }
+        }
+        for (let t = 0; t < ENEMY_TYPE_KEYS.length; t++) {
+            for (let slot = enemyUsed[t]; slot < enemyUsedPrev[t]; slot++) {
+                const f = enemyFrameShown[t][slot];
+                if (f >= 0) {
+                    hideEnemyFrame(t, slot, f);
+                }
+                enemyFrameShown[t][slot] = -1;
+                const sNode = enemyShadowNodes[t][slot];
+                if (sNode !== undefined && enemyShadowShown[t][slot]) {
+                    setProp(sNode, "visible", false);
+                    enemyShadowShown[t][slot] = false;
+                }
+            }
+            enemyUsedPrev[t] = enemyUsed[t];
+        }
+        if (spanRes.spriteCount > ITEMS.length) {
+            dirty = true; // вороги анімуються: кадр перемальовується й коли камера стоїть
+        }
+    };
+
     // Вимір стрибка кадру (для відкриття дверей): найдовша робота кадру й найбільший проміжок між кадрами за секунду;
     // після відкриття дверей перші кадри логуються окремо
     let maxWork = 0;
@@ -748,8 +906,12 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
         overflow = 0;
         const tC = Date.now();
-        const spanOpts = { cx: CX, fov: FOV, width: SCREEN_WIDTH, near: NEAR_PLANE, maxDist: VIS_MAX_DIST, minPx: 1, hidden: doorOpen, itemHalf, itemActive };
+        const spanOpts = { cx: CX, fov: FOV, width: SCREEN_WIDTH, near: NEAR_PLANE, maxDist: VIS_MAX_DIST, minPx: 1, hidden: doorOpen, itemHalf, itemActive, actorX, actorZ, actorHalf, actorActive };
         const camSpace = spaceAt(SPACES, camX, camZ);
+        for (let a = 0; a < ENEMIES.length; a++) {
+            const fi = ENEMY_FRAME_INFO[demoFrame(now, a)];
+            actorHalf[a] = (fi.decal ? ENEMY_DECAL.width : (ENEMY_TYPES[ENEMIES[a].type]?.width ?? 0.8) * (fi.canvasW / 128)) / 2;
+        }
         // тон підлоги й стелі за зоною камери (змінюється лише при переході в іншу зону)
         const zoneNow = camSpace >= 0 ? ZONE_OF_SPACE.get(camSpace) : undefined;
         if (zoneNow !== envZone || envApplied === "") {
@@ -840,6 +1002,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
         prevCount = spanRes.count;
         drawItems(now, cy, sy, camX, camZ);
+        drawEnemies(now, cy, sy, camX, camZ);
         }
         if (!idle) {
             for (let ni = 0; ni < NAMES.length; ni++) {
@@ -983,6 +1146,41 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                     )
                 )}
             </group>
+            {/* Вороги: тіні, потім смуги кадрів (кожен кадр свій набір вузлів, показується один) */}
+            <group>
+                {ENEMY_TYPE_KEYS.map((_, t) =>
+                    Array.from({ length: ENEMY_SLOTS }, (_s, slot) => (
+                        <poster
+                            ref={(n: DomNode) => {
+                                enemyShadowNodes[t][slot] = n;
+                            }}
+                            visible={false}
+                            width={64}
+                            height={32}
+                            uri={`${ARTS_BASE_URL}${ITEM_SHADOW.texture}?v=${ASSET_VERSION}`}
+                        />
+                    ))
+                )}
+            </group>
+            <group>
+                {ENEMY_TYPE_KEYS.map((type, t) =>
+                    Array.from({ length: ENEMY_SLOTS }, (_s, slot) =>
+                        ENEMY_FRAMES.map((fname, f) =>
+                            Array.from({ length: ENEMY_STRIPS }, (_k, k) => (
+                                <poster
+                                    ref={(n: DomNode) => {
+                                        enemyNodes[t][slot][f][k] = n;
+                                    }}
+                                    visible={false}
+                                    width={ENEMY_FRAME_INFO[f].canvasW / ENEMY_STRIPS}
+                                    height={ENEMY_FRAME_INFO[f].canvasH}
+                                    uri={`${ARTS_BASE_URL}textures/enemies/strips/${type}_${fname}_w${ENEMY_FRAME_INFO[f].canvasW / ENEMY_STRIPS}/${type}_${fname}_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
+                                />
+                            ))
+                        )
+                    )
+                )}
+            </group>
             <rectangle
                 ref={(n: DomNode) => {
                     flashNode = n;
@@ -1017,7 +1215,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
     const [status, setStatus] = createSignal(`Завантаження карти ${MAP_NAME}…`);
     onMount(() => {
         const t = Date.now();
-        void loadMap(MAP_URL, KNOWN_TEXTURES, url => fetch(url), 8000, KNOWN_ITEMS).then(r => {
+        void loadMap(MAP_URL, KNOWN_TEXTURES, url => fetch(url), 8000, KNOWN_ITEMS, KNOWN_ENEMIES).then(r => {
             if (r.map !== undefined) {
                 console.log(`[v2] map CDN ok: ${r.map.name} за ${Date.now() - t} мс (${MAP_URL})`);
                 setLoaded({ map: r.map, source: "CDN" });

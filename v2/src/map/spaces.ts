@@ -36,6 +36,9 @@ export interface Spaces {
     itemZ: Float64Array;
     itemSpace: Int16Array;
     itemLists: Int32Array[];
+    /** Вороги (рухомі): простір кожного й динамічні списки за просторами (індекси ворогів у level.enemies); міняються через setActorSpace. */
+    actorSpace: Int16Array;
+    actorLists: number[][];
     cols: number;
     rows: number;
     originX: number;
@@ -190,6 +193,17 @@ export function buildSpaces(level: CompiledLevel, origin: { x: number; z: number
             itemLists[s].push(i);
         }
     });
+    // вороги: стартовий простір за стартовою клітинкою
+    const nAct = level.enemies.length;
+    const actorSpace = new Int16Array(nAct).fill(-1);
+    const actorLists: number[][] = Array.from({ length: count }, () => []);
+    level.enemies.forEach((en, a) => {
+        const s = cellSpace[en.row * cols + en.col];
+        actorSpace[a] = s;
+        if (s >= 0) {
+            actorLists[s].push(a);
+        }
+    });
     return {
         count,
         kind,
@@ -201,6 +215,8 @@ export function buildSpaces(level: CompiledLevel, origin: { x: number; z: number
         itemZ,
         itemSpace,
         itemLists: itemLists.map(l => Int32Array.from(l)),
+        actorSpace,
+        actorLists,
         cols,
         rows,
         originX: origin.x,
@@ -213,4 +229,23 @@ export function spaceAt(sp: Spaces, x: number, z: number): number {
     const c = Math.floor(x - sp.originX);
     const r = sp.rows - 1 - Math.floor(z - sp.originZ);
     return c < 0 || r < 0 || c >= sp.cols || r >= sp.rows ? -1 : sp.cellSpace[r * sp.cols + c];
+}
+
+/** Переносить ворога a в простір `to` (коли він перетнув межу простору). */
+export function setActorSpace(sp: Spaces, a: number, to: number): void {
+    const from = sp.actorSpace[a];
+    if (from === to) {
+        return;
+    }
+    if (from >= 0) {
+        const l = sp.actorLists[from];
+        const i = l.indexOf(a);
+        if (i >= 0) {
+            l.splice(i, 1);
+        }
+    }
+    if (to >= 0) {
+        sp.actorLists[to].push(a);
+    }
+    sp.actorSpace[a] = to;
 }

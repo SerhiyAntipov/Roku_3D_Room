@@ -66,6 +66,11 @@ export interface SpanOptions {
     /** Предмети: півширина у світових одиницях і ознака «лежить» (1) чи підібраний (0); індекс = індекс предмета в рівні. */
     itemHalf?: Float64Array;
     itemActive?: Uint8Array;
+    /** Вороги (рухомі спрайти): положення, півширина, ознака «існує»; індекс спрайта в результаті = кількість предметів + індекс ворога. */
+    actorX?: Float64Array;
+    actorZ?: Float64Array;
+    actorHalf?: Float64Array;
+    actorActive?: Uint8Array;
 }
 
 export interface SpanResult {

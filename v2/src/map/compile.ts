@@ -9,6 +9,7 @@ import type {
     CompiledDoor,
     CompiledLevel,
     CompiledMap,
+    CompiledEnemy,
     CompiledItem,
     CompiledStairs,
     DoorEdge,
@@ -324,6 +325,20 @@ export function compileMap(json: MapJson, options: CompileOptions = {}): Compile
             items.push({ type: it.type, col: it.col, row: it.row, x: cellX(it.col) + dx, z: cellZ(it.row) + dz });
         }
 
+        // вороги: тип відомий, клітинка підлога всередині карти
+        const enemies: CompiledEnemy[] = [];
+        for (const en of lv.enemies ?? []) {
+            if (options.knownEnemies && !options.knownEnemies.includes(en.type)) {
+                err(`Невідомий тип ворога «${en.type}»`, li, en.col, en.row);
+                continue;
+            }
+            if (!inside(en.col, en.row) || cells[en.row][en.col].type !== "floor") {
+                err(`Ворог «${en.type}» має стояти на підлозі всередині карти`, li, en.col, en.row);
+                continue;
+            }
+            enemies.push({ type: en.type, col: en.col, row: en.row, x: cellX(en.col) + (en.dx ?? 0.5), z: cellZ(en.row) + (en.dz ?? 0.5) });
+        }
+
         levels.push({
             name: lv.name,
             cols,
@@ -333,6 +348,7 @@ export function compileMap(json: MapJson, options: CompileOptions = {}): Compile
             doors,
             stairs,
             items,
+            enemies,
             start,
             bounds: { minX: cellX(minC), maxX: cellX(maxC) + 1, minZ: cellZ(maxR), maxZ: cellZ(minR) + 1 }
         });

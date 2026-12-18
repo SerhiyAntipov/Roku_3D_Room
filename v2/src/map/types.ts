@@ -34,9 +34,20 @@ export interface ItemJson {
     dz?: number;
 }
 
+/** Ворог на старті рівня: тип із конфігу ворогів, клітинка й зміщення в ній (0..1, за замовчуванням центр). */
+export interface EnemyJson {
+    type: string;
+    col: number;
+    row: number;
+    dx?: number;
+    dz?: number;
+}
+
 export interface LevelJson {
     name: string;
     rows: string[];
+    /** Вороги цього поверху (стартові позиції). */
+    enemies?: EnemyJson[];
     /** Предмети на підлозі цього поверху. */
     items?: ItemJson[];
 }
@@ -113,6 +124,14 @@ export interface CompiledItem {
     z: number;
 }
 
+export interface CompiledEnemy {
+    type: string;
+    col: number;
+    row: number;
+    x: number;
+    z: number;
+}
+
 export interface CompiledLevel {
     name: string;
     cols: number;
@@ -123,6 +142,7 @@ export interface CompiledLevel {
     doors: CompiledDoor[];
     stairs: CompiledStairs[];
     items: CompiledItem[];
+    enemies: CompiledEnemy[];
     /** Старт гравця на цьому поверсі (якщо є). */
     start?: { x: number; z: number; yawDeg: number };
     /** Обмежувальний прямокутник усіх прохідних комірок. */
@@ -142,6 +162,8 @@ export interface CompileOptions {
     knownTextures?: string[];
     /** Дозволені типи предметів; якщо задано, невідомі типи дають помилку. */
     knownItems?: string[];
+    /** Дозволені типи ворогів; якщо задано, невідомі типи дають помилку. */
+    knownEnemies?: string[];
 }
 
 export interface CompileResult {

@@ -129,3 +129,52 @@ describe("призи (спрайти) у буфері перекриття", () 
         }
     });
 });
+
+describe("вороги (рухомі спрайти) у буфері перекриття", () => {
+    const mapE = compileMap(bunker1 as MapJson, { knownTextures: ["brick", "testBL", "testTR", "door", "stone", "wood"], knownItems: KNOWN_ITEMS, knownEnemies: ["soldier"] }).map as CompiledMap;
+    const lvE = mapE.levels[0];
+    const geomE = buildFaceGeom(lvE);
+    const spE = buildSpaces(lvE, mapE.origin, geomE);
+    const nE = lvE.enemies.length;
+    const nI = lvE.items.length;
+    const resE = makeSpanResult(geomE.count, nI + nE);
+    const ax = Float64Array.from(lvE.enemies.map(e => e.x));
+    const az = Float64Array.from(lvE.enemies.map(e => e.z));
+    const ah = new Float64Array(nE).fill(0.4);
+    const aa = new Uint8Array(nE).fill(1);
+    const runE = (x: number, z: number, deg: number): void => {
+        spanVisibleSpaces(geomE, spE, spaceAt(spE, x, z), x, z, (deg * Math.PI) / 180, {
+            ...OPT,
+            itemHalf: new Float64Array(nI).fill(0.21),
+            itemActive: new Uint8Array(nI).fill(1),
+            actorX: ax,
+            actorZ: az,
+            actorHalf: ah,
+            actorActive: aa
+        }, resE);
+    };
+    test("ворогів у карті 4, розкладені за просторами", () => {
+        expect(nE).toBe(4);
+        expect(spE.actorLists.reduce((a, l) => a + l.length, 0)).toBe(4);
+    });
+    test("ворог видимий у своїй кімнаті, його індекс спрайта = предмети + номер ворога; предмети мають індекси менші", () => {
+        // південна зала: ворог (14.5, 5.5); камера в залі біля нього
+        runE(20.5, 5.5, -90);
+        const ids = Array.from(resE.spriteIds.slice(0, resE.spriteCount));
+        expect(ids.some(i => i >= nI)).toBe(true);
+        for (const id of ids) {
+            expect(id).toBeLessThan(nI + nE);
+        }
+    });
+    test("ворог за зачиненими дверима не видимий; після закриття спрайта (active = 0) зникає", () => {
+        runE(4.5, 5.5, 90); // з казарми дивимось на схід крізь зачинені двері
+        expect(Array.from(resE.spriteIds.slice(0, resE.spriteCount)).some(i => i >= nI)).toBe(false);
+        runE(20.5, 5.5, -90);
+        const had = Array.from(resE.spriteIds.slice(0, resE.spriteCount)).filter(i => i >= nI);
+        expect(had.length).toBeGreaterThan(0);
+        aa[had[0] - nI] = 0;
+        runE(20.5, 5.5, -90);
+        expect(Array.from(resE.spriteIds.slice(0, resE.spriteCount)).includes(had[0])).toBe(false);
+        aa[had[0] - nI] = 1;
+    });
+});

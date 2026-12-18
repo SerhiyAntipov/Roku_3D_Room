@@ -232,6 +232,36 @@
                     "dx": 0.5,
                     "dz": 0.5
                 }
+            ],
+            "enemies": [
+                {
+                    "type": "soldier",
+                    "col": 14,
+                    "row": 28,
+                    "dx": 0.5,
+                    "dz": 0.5
+                },
+                {
+                    "type": "soldier",
+                    "col": 25,
+                    "row": 14,
+                    "dx": 0.5,
+                    "dz": 0.5
+                },
+                {
+                    "type": "soldier",
+                    "col": 24,
+                    "row": 5,
+                    "dx": 0.5,
+                    "dz": 0.5
+                },
+                {
+                    "type": "soldier",
+                    "col": 41,
+                    "row": 12,
+                    "dx": 0.5,
+                    "dz": 0.5
+                }
             ]
         },
         {

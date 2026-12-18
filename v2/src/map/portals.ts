@@ -139,7 +139,8 @@ function insertCovered(a: number, b: number): void {
 /** Видимість від простору камери: те саме, що spanVisible, але лише для граней досяжних просторів. */
 export function spanVisibleSpaces(g: FaceGeom, sp: Spaces, camSpace: number, camX: number, camZ: number, yaw: number, o: SpanOptions, out: SpanResult): void {
     const nItems = sp.itemX.length;
-    const cap = g.count * 3 + nItems * 2 + 64;
+    const nActors = sp.actorSpace.length;
+    const cap = g.count * 3 + (nItems + nActors) * 2 + 64;
     if (itId.length < cap) {
         itId = new Int32Array(cap);
         itKey = new Float64Array(cap);
@@ -270,6 +271,33 @@ export function spanVisibleSpaces(g: FaceGeom, sp: Spaces, camSpace: number, cam
                 }
                 const i = base + n++;
                 itId[i] = g.count + it;
+                itKey[i] = d2;
+                itA[i] = sxc - hw;
+                itB[i] = sxc + hw;
+            }
+        }
+        // вороги цього простору (динамічний список): так само спрайти, індекс = кількість предметів + індекс ворога
+        const acts = sp.actorLists[s];
+        if (o.actorX !== undefined && o.actorZ !== undefined && o.actorHalf !== undefined) {
+            for (let q = 0; q < acts.length; q++) {
+                const ac = acts[q];
+                if (o.actorActive !== undefined && o.actorActive[ac] === 0) {
+                    continue;
+                }
+                const dx = o.actorX[ac] - camX;
+                const dz = o.actorZ[ac] - camZ;
+                const zs = dx * sy + dz * cy;
+                const d2 = dx * dx + dz * dz;
+                if (zs < o.near || d2 > maxD2) {
+                    continue;
+                }
+                const sxc = o.cx + ((dx * cy - dz * sy) / zs) * o.fov;
+                const hw = (o.actorHalf[ac] / zs) * o.fov;
+                if (sxc + hw <= wa || sxc - hw >= wb) {
+                    continue;
+                }
+                const i = base + n++;
+                itId[i] = g.count + nItems + ac;
                 itKey[i] = d2;
                 itA[i] = sxc - hw;
                 itB[i] = sxc + hw;
