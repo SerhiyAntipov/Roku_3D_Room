@@ -32,7 +32,10 @@ const configuration: RokuConfig = {
             // Until the Channel Store static-analysis change lands (CHAN-111466),
             // publishing with 2.0 raises a P2 cert warning — a warning, not a
             // rejection, since static analysis still expects the older 1.3.
-            rsg_version: "2.0"
+            rsg_version: "2.0",
+            // Прапорець ігрового застосунку (Roku OS 9+): за документацією Roku його мають мати всі ігри, він прибирає затримки звуку й ефектів.
+            // Старий BrightScript-варіант crazino (roScreen) має game=1 у маніфесті.
+            game: 1
         }
     }
 };

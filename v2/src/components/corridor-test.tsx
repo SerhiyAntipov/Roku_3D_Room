@@ -72,10 +72,11 @@ import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/cor
 
 const CorridorDescriptor: AnchorNodeDescriptor = {
     componentName: "CorridorTest",
-    extends: "Group" as const,
-    // key: "<імʼя клавіші>:<1 натиснута | 0 відпущена>:<лічильник>", його вписує BrightScript-сцена (onKeyEvent)
-    inputFields: { key: FieldType.String("") },
-    outputFields: {}
+    // Як у crazino: клавіші приймає сам фокусований вузол (FocusBoundaryBaseShim), а не onKeyEvent сцени
+    extends: "FocusBoundaryBase" as const,
+    // keyEvent: { key, press } від шима; handledKeys: які клавіші вузол забирає (решта, зокрема back поза меню, йде системі)
+    inputFields: { keyEvent: FieldType.Object() },
+    outputFields: { handledKeys: FieldType.Object() }
 };
 
 const FRAME_INTERVAL_MS = 16;
@@ -103,8 +104,9 @@ const levelUri = (name: string, level: number, k: number): string => {
 };
 
 type Inputs = Parameters<AnchorNodeImplementation<typeof CorridorDescriptor>>[0];
+type Outputs = Parameters<AnchorNodeImplementation<typeof CorridorDescriptor>>[1];
 
-const World = (props: { inputs: Inputs; map: CompiledMap; source: string; loading: AppLoading }) => {
+const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; source: string; loading: AppLoading }) => {
     const D = buildMapData(props.map);
     const { MAP, LEVEL, WALLS, START, DOOR_CELLS, FACE_DOOR } = D;
     const inputs = props.inputs;
@@ -458,6 +460,9 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string; loadin
         if (def === undefined) {
             return;
         }
+        if (!musicOn()) {
+            return; // режим mute: вимкнено все (і музику, і ефекти)
+        }
         let vol = def.volume * sfxScale;
         if (wx !== undefined && wz !== undefined) {
             vol *= Math.max(0, 1 - Math.hypot(wx - curX, wz - curZ) / SFX_HEARD_DIST);
@@ -466,7 +471,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string; loadin
             }
         }
         const file = def.files[Math.floor(Math.random() * def.files.length)];
-        console.log(`[v2] sfx play event=${event} file=${file}`);
+        console.log(`[v2] sfx play event=${event} file=${file} vol=${Math.round(vol)} scale=${sfxScale}`);
         const node = sfxNodes[file];
         if (node !== undefined) {
             sfxVol[file] = vol;
@@ -988,9 +993,21 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string; loadin
         }
     };
     /** Застосовує одне налаштування до двіжка. */
+    const muteAllSfx = (): void => {
+        for (const k of Object.keys(sfxPlaying)) {
+            const n = k === "~voice" ? voiceNode : sfxNodes[k];
+            if (n !== undefined) {
+                setProp(n, "control", "stop");
+            }
+            delete sfxPlaying[k];
+        }
+    };
     const applySetting = (key: string, v: SettingValue): void => {
         if (key === "music") {
             setMusicOn(v === true);
+            if (v !== true) {
+                muteAllSfx();
+            }
             if (musicNode !== undefined) {
                 if (v === true) {
                     playMusic();
@@ -1000,11 +1017,11 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string; loadin
             }
         } else if (key === "musicVolume") {
             musicVol = Number(v);
-            if (musicNode !== undefined) {
-                setProp(musicNode, "volume", musicVol);
-            }
+            // SoundEffect бере гучність у момент play, на тому, що вже грає, зміна не чутна: перезапускаємо трек
+            playMusic();
         } else if (key === "sfxVolume") {
             sfxScale = Number(v) / 100;
+            playSfx("pickCoin"); // зразок нової гучності
         } else if (key === "autoAim") {
             AUTO_AIM.weight = Number(v);
             AUTO_AIM.enabled = Number(v) > 0;
@@ -1120,6 +1137,9 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string; loadin
         setVals({ ...vals(), music: !musicOn() });
         setMusicOn(!musicOn());
         saveSettings();
+        if (!musicOn()) {
+            muteAllSfx();
+        }
         if (musicNode !== undefined) {
             if (musicOn()) {
                 playMusic();
@@ -1128,7 +1148,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string; loadin
             }
         }
         playSfx("menuToggle");
-        say(musicOn() ? "Music: ON" : "Music: OFF");
+        say(musicOn() ? "Sound: ON" : "Sound: OFF");
         console.log(`[v2] action toggleMusic on=${musicOn()}`);
     };
 
@@ -1213,11 +1233,20 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string; loadin
         }
     };
     createEffect(() => {
-        const v = String(inputs.key ?? "");
-        if (!v) {
+        const e = inputs.keyEvent as { key?: string; press?: boolean } | undefined;
+        if (!e || e.key === undefined) {
             return;
         }
+        const v = `${e.key}:${e.press === true ? "1" : "0"}`;
         untrack(() => handleKey(v));
+    });
+    // Клавіші, які вузол забирає (системі їх не віддаємо, тож клік не лунає); back віддаємо системі (вихід із застосунку), крім відкритого меню
+    createEffect(() => {
+        const keys: Record<string, boolean> = { OK: true, up: true, down: true, left: true, right: true, play: true, fwd: true, rev: true, replay: true, options: true, info: true };
+        if (menuOpen()) {
+            keys.back = true;
+        }
+        props.outputs.handledKeys(keys);
     });
 
     // скільки подій готовності чекаємо на екрані завантаження (постери стін, предметів, ворогів, зброї, панелі; звуки; музика)
@@ -2384,6 +2413,15 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string; loadin
                     }
                 }}
             />
+            {/* Експеримент: беззвучний Audio у циклі з pkg:/ (як у crazino грає Audio) — чи глушить він системний клік */}
+            <audio
+                ref={(n: DomNode) => {
+                    setProp(n, "control", "play");
+                }}
+                loop={true}
+                content={<contentNode url="pkg:/sound/silence.wav" streamFormat="wav" />}
+                onState={(st: string) => console.log(`[v2] probeAudio state=${st}`)}
+            />
             <soundEffect
                 ref={(n: DomNode) => {
                     musicNode = n;
@@ -2456,7 +2494,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string; loadin
 const MAP_URL = `${ARTS_BASE_URL}maps/${MAP_NAME}.json?v=${ASSET_VERSION}`;
 
 /** Точка входу: вантажить карту з CDN, при невдачі бере вбудовану, потім показує сцену. */
-const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => {
+const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = (inputs, outputs) => {
     const [loaded, setLoaded] = createSignal<{ map: CompiledMap; source: string } | undefined>(undefined);
     // Єдиний екран завантаження з першого кадру: запит карти повзе (creep), далі звітують ресурси й сцена (models/appLoading.ts)
     const loading = createAppLoading();
@@ -2478,7 +2516,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
     });
     return (
         <group>
-            <Show when={loaded()}>{l => <World inputs={inputs} map={l().map} source={l().source} loading={loading} />}</Show>
+            <Show when={loaded()}>{l => <World inputs={inputs} outputs={outputs} map={l().map} source={l().source} loading={loading} />}</Show>
             <LoadingScreen visible={loading.visible()} percent={loading.percent()} title={LOADING.title} errorText={loading.error()} prompt={loading.prompt()} />
         </group>
     );

@@ -15,7 +15,7 @@ export const MENU_ITEMS: MenuItem[] = [
     { key: "restart", label: "RESTART", type: "action" },
     { key: "weapon", label: "WEAPON", type: "choice", def: "Pistol", choices: ["Pistol", "Knife"], persist: false },
     // лівий стовпець: AUDIO
-    { key: "music", label: "MUSIC", type: "toggle", def: true },
+    { key: "music", label: "SOUND", type: "toggle", def: true },
     { key: "musicVolume", label: "MUSIC VOLUME", type: "range", def: 40, min: 0, max: 100, step: 10 },
     { key: "sfxVolume", label: "SFX VOLUME", type: "range", def: 100, min: 0, max: 100, step: 10 },
     // правий стовпець: AIMING

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Roku, Inc.
 // SPDX-License-Identifier: MIT
 
+import "./compiled-components/FocusBoundaryBaseShim.xml";
 import "./compiled-components/BaseAppScene.xml";
 
 import { enableExceptionTagging, main, registerAnchorNode } from "@roku-sdk/rsg-ts";

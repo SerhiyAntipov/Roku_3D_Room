@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+Copyright (c) 2026 Roku, Inc.
+SPDX-License-Identifier: MIT
+-->
+
+
+<!--
+    FocusBoundaryBaseShim bridge component.
+
+    Extend this component from an anchor node description to give it single-root
+    key handling. The anchor node becomes the sole SceneGraph focusable for its
+    entire subtree. All key events flow into TypeScript via the `keyEvent` field;
+    all focus routing is handled by RootFocusBoundary in TypeScript.
+
+    Usage in an anchor node description:
+        extends: "FocusBoundaryBase" as const
+
+    Add to anchor node inputFields:
+        keyEvent: FieldType.Object()
+
+    The BrightScript init() sets focusable = true at runtime. The onKeyEvent
+    handler checks `handledKeys` to decide which keys to claim:
+      - If `handledKeys` is non-empty, only keys with a `true` entry are
+        claimed (written to `keyEvent` and returned true). All other keys
+        return false so SceneGraph can bubble them.
+      - If `handledKeys` is empty or unset (no FocusBoundary has written it),
+        every key is claimed unconditionally (backward-compatible default).
+-->
+<component name="FocusBoundaryBaseShim" extends="Group">
+    <script type="text/brightscript" uri="FocusBoundaryBaseShim.brs" />
+    <interface>
+        <!-- Written by BrightScript on every key event. TypeScript observes this
+             reactively via the anchor node's keyEvent input field. -->
+        <field id="keyEvent" type="assocarray" />
+
+        <!-- When true, BrightScript claims and forwards every key event without
+               consulting handledKeys. Mirrors KeyHandler.handleAllKeys. -->
+        <field id="handleAllKeys" type="boolean" />
+
+        <!-- Written by TypeScript (FocusBoundary) to declare which keys the
+             virtual focus tree currently handles. BrightScript reads this
+             synchronously in onKeyEvent — no round-trip.
+             Record<keyName, boolean>. Empty = claim all keys (backward compat). -->
+        <!-- This field must be used only if focus is managed through the focus boundary.
+             Dont use this if focus is moved to SG components within the anchor node -->
+        <field id="handledKeys" type="assocarray" />
+
+        <!-- Written by BrightScript when SceneGraph focus enters or leaves this
+             node's subtree. TypeScript reads this reactively to drive the root
+             FocusBoundary's isActive signal.
+             true  = this node (or a descendant) has SceneGraph focus.
+             false = SceneGraph focus has moved outside this subtree. -->
+        <field id="focusActive" type="bool" value="false" />
+
+        <!-- Written by TypeScript (FocusBoundary) when virtual focus changes.
+             Contains the focus path as "/"-separated indices from root boundary
+             to the focused leaf (e.g. "1/0/2"). Automation frameworks read this
+             via query/sgnodes to identify which virtual element within the
+             FocusBoundary has focus. Deprecated: on firmware with a native
+             FocusBoundaryBase, query/app-ui marks the focused leaf
+             focused="true" instead. -->
+        <field id="focusPath" type="string" value="" />
+    </interface>
+</component>
