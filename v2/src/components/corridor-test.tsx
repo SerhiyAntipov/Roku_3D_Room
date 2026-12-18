@@ -48,6 +48,7 @@ import { buildSpaces, spaceAt } from "../map/spaces";
 import { buildFaceGeom, makeSpanResult, MAX_IV, spanVisible } from "../map/spans";
 import { loadMap } from "../map/load";
 import type { CompiledMap } from "../map/types";
+import { ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
 
 const CorridorDescriptor: AnchorNodeDescriptor = {
@@ -59,6 +60,8 @@ const CorridorDescriptor: AnchorNodeDescriptor = {
 };
 
 const FRAME_INTERVAL_MS = 16;
+const CAM_H = (ROOM_HEIGHT_WORLD * WALL_CELL) / 2; // висота камери над підлогою (середина кімнати)
+const ITEM_BASE_ROW = 120 / 128; // основа предмета на спрайті 128x128 (див. doc/items-art-brief.md)
 const CX = SCREEN_WIDTH / 2;
 const CY = SCREEN_HEIGHT / 2;
 const DEG = Math.PI / 180;
@@ -95,7 +98,15 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     const NCELLS = CELLS.length;
     const DOORS = D.findDoors();
     const GEOM = buildFaceGeom(LEVEL); // геометрія граней для буфера перекриття (spans)
-    const spanRes = makeSpanResult(GEOM.count);
+    // Предмети (призи): півширина для буфера перекриття, ознака «лежить», лічильники підібраного
+    const ITEMS = LEVEL.items;
+    const itemHalf = new Float64Array(ITEMS.length);
+    const itemActive = new Uint8Array(ITEMS.length).fill(1);
+    ITEMS.forEach((it, i) => {
+        itemHalf[i] = (ITEM_TYPES[it.type]?.width ?? 0.4) / 2;
+    });
+    const collected: Record<string, number> = {};
+    const spanRes = makeSpanResult(GEOM.count, ITEMS.length);
     const SPACES = buildSpaces(LEVEL, MAP.origin, GEOM);
     // зони з власним кольором: простір за точкою з конфігу
     const ZONE_OF_SPACE = new Map<number, ZoneTint>();
@@ -281,7 +292,30 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     };
 
     /** Підбір призу/бонусу поруч. Призів у картах ще немає, тому завжди false; тут буде пошук у радіусі INTERACTION.pickupRangeCells. */
-    const pickUp = (): boolean => false;
+    const pickUp = (): boolean => {
+        let best = -1;
+        let bestD = INTERACTION.pickupRangeCells * CORRIDOR_SCALE;
+        for (let i = 0; i < ITEMS.length; i++) {
+            if (itemActive[i] === 0) {
+                continue;
+            }
+            const d = Math.hypot(ITEMS[i].x - curX, ITEMS[i].z - curZ);
+            if (d <= bestD) {
+                bestD = d;
+                best = i;
+            }
+        }
+        if (best < 0) {
+            return false;
+        }
+        itemActive[best] = 0;
+        const type = ITEMS[best].type;
+        collected[type] = (collected[type] ?? 0) + 1;
+        dirty = true;
+        console.log(`[v2] action pickUp item=${best} type=${type} dist=${bestD.toFixed(2)} total=${collected[type]}`);
+        say(`Підібрано: ${ITEM_TYPES[type]?.label ?? type} (${collected[type]})`);
+        return true;
+    };
 
     /** Replay: двері перед тобою, інакше приз поруч. */
     const interact = (): void => {
@@ -487,6 +521,151 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
     };
 
+    // --- Призи: для кожного типу ITEM_SLOTS_PER_TYPE слотів, у слоті ITEM_STRIPS смуг спрайта й одна тінь (uri незмінні) ---
+    const ITEM_TYPE_KEYS = Object.keys(ITEM_TYPES);
+    const itemTypeIdx = ITEMS.map(it => ITEM_TYPE_KEYS.indexOf(it.type));
+    const itemStripNodes: (DomNode | undefined)[][][] = ITEM_TYPE_KEYS.map(() => Array.from({ length: ITEM_SLOTS_PER_TYPE }, () => new Array(ITEM_STRIPS).fill(undefined)));
+    const itemShadowNodes: (DomNode | undefined)[][] = ITEM_TYPE_KEYS.map(() => new Array(ITEM_SLOTS_PER_TYPE).fill(undefined));
+    const itemStripShown: boolean[][][] = ITEM_TYPE_KEYS.map(() => Array.from({ length: ITEM_SLOTS_PER_TYPE }, () => new Array(ITEM_STRIPS).fill(false)));
+    const itemShadowShown: boolean[][] = ITEM_TYPE_KEYS.map(() => new Array(ITEM_SLOTS_PER_TYPE).fill(false));
+    const itemStripVals: Int32Array[][] = ITEM_TYPE_KEYS.map(() => Array.from({ length: ITEM_SLOTS_PER_TYPE }, () => new Int32Array(ITEM_STRIPS * 4).fill(NO_VAL)));
+    const itemShadowVals: Int32Array[][] = ITEM_TYPE_KEYS.map(() => Array.from({ length: ITEM_SLOTS_PER_TYPE }, () => new Int32Array(4).fill(NO_VAL)));
+    const itemUsed: number[] = ITEM_TYPE_KEYS.map(() => 0);
+    const itemUsedPrev: number[] = ITEM_TYPE_KEYS.map(() => 0);
+    let clipLo = 0;
+    let clipHi = 0;
+    /** Найбільший перетин [l, r] із видимими підінтервалами спрайта sr (до краю екрана не обрізаємо). */
+    const clipToSprite = (sr: number, l: number, r: number): boolean => {
+        let best = 0.99;
+        clipLo = 0;
+        clipHi = 0;
+        const base = sr * MAX_IV;
+        for (let q = 0; q < spanRes.spriteIvCount[sr]; q++) {
+            const ivs = spanRes.spriteIvS[base + q];
+            const ive = spanRes.spriteIvE[base + q];
+            const lo = ivs <= 0.5 ? l : Math.max(Math.round(ivs), l);
+            const hi = ive >= SCREEN_WIDTH - 0.5 ? r : Math.min(Math.round(ive), r);
+            if (hi - lo > best) {
+                best = hi - lo;
+                clipLo = lo;
+                clipHi = hi;
+            }
+        }
+        return clipHi > clipLo;
+    };
+    const putItem = (node: DomNode, vals: Int32Array, base: number, x: number, y: number, w: number, h: number): void => {
+        if (vals[base + 2] !== w) {
+            vals[base + 2] = w;
+            setProp(node, "width", w);
+        }
+        if (vals[base + 3] !== h) {
+            vals[base + 3] = h;
+            setProp(node, "height", h);
+        }
+        if (vals[base] !== x || vals[base + 1] !== y) {
+            vals[base] = x;
+            vals[base + 1] = y;
+            setProp(node, "translation", [x, y]);
+        }
+    };
+    const drawItems = (nowMs: number, cyv: number, syv: number, camX: number, camZ: number): void => {
+        itemUsed.fill(0);
+        let animated = false;
+        for (let r = spanRes.spriteCount - 1; r >= 0; r--) {
+            // від дальнього до ближнього: слоти заповнюються в цьому порядку, ближчі малюються пізніше
+            const it = spanRes.spriteIds[r];
+            const t = itemTypeIdx[it];
+            if (t < 0) {
+                continue;
+            }
+            const slot = itemUsed[t];
+            if (slot >= ITEM_SLOTS_PER_TYPE) {
+                continue;
+            }
+            const ty = ITEM_TYPES[ITEMS[it].type];
+            const dx = ITEMS[it].x - camX;
+            const dz = ITEMS[it].z - camZ;
+            const zs = dx * syv + dz * cyv;
+            if (zs <= NEAR_PLANE || zs > ITEM_MAX_DIST) {
+                continue;
+            }
+            itemUsed[t]++;
+            const sxc = CX + ((dx * cyv - dz * syv) / zs) * FOV;
+            const wPx = (FOV * ty.width) / zs;
+            const hPx = (FOV * ty.height) / zs;
+            const bob = ty.bobAmp > 0 ? ty.bobAmp * Math.sin((2 * Math.PI * nowMs) / 1000 / ty.bobPeriodS + it * 1.7) : 0;
+            if (ty.bobAmp > 0) {
+                animated = true;
+            }
+            const yFloor = CY + (FOV * CAM_H) / zs;
+            const yContact = yFloor - ((ty.lift + bob) * FOV) / zs;
+            const top = Math.round(yContact + (1 - ITEM_BASE_ROW) * hPx - hPx);
+            const hI = Math.round(hPx);
+            // тінь: плоский еліпс на підлозі під предметом
+            const sNode = itemShadowNodes[t][slot];
+            if (sNode !== undefined) {
+                const wS = wPx * ITEM_SHADOW.widthFactor;
+                const d = ITEM_SHADOW.depthFactor * ty.width;
+                const yN = CY + (FOV * CAM_H) / Math.max(NEAR_PLANE + 0.01, zs - d / 2);
+                const yF = CY + (FOV * CAM_H) / (zs + d / 2);
+                const sl = Math.round(sxc - wS / 2);
+                const srr = Math.round(sxc + wS / 2);
+                if (srr > 0 && sl < SCREEN_WIDTH && clipToSprite(r, sl, srr)) {
+                    if (!itemShadowShown[t][slot]) {
+                        setProp(sNode, "visible", true);
+                        itemShadowShown[t][slot] = true;
+                    }
+                    putItem(sNode, itemShadowVals[t][slot], 0, clipLo, Math.round(yF), clipHi - clipLo, Math.max(2, Math.round(yN - yF)));
+                } else if (itemShadowShown[t][slot]) {
+                    setProp(sNode, "visible", false);
+                    itemShadowShown[t][slot] = false;
+                }
+            }
+            // спрайт: ITEM_STRIPS смуг, кожна обрізається по видимих інтервалах
+            const left0 = sxc - wPx / 2;
+            for (let k = 0; k < ITEM_STRIPS; k++) {
+                const node = itemStripNodes[t][slot][k];
+                if (node === undefined) {
+                    continue;
+                }
+                const l = Math.round(left0 + (k * wPx) / ITEM_STRIPS);
+                const rr = Math.round(left0 + ((k + 1) * wPx) / ITEM_STRIPS);
+                if (rr > l && rr > 0 && l < SCREEN_WIDTH && clipToSprite(r, l, rr)) {
+                    if (!itemStripShown[t][slot][k]) {
+                        setProp(node, "visible", true);
+                        itemStripShown[t][slot][k] = true;
+                    }
+                    putItem(node, itemStripVals[t][slot], k * 4, clipLo, top, clipHi - clipLo, hI);
+                    visibleCount++;
+                } else if (itemStripShown[t][slot][k]) {
+                    setProp(node, "visible", false);
+                    itemStripShown[t][slot][k] = false;
+                }
+            }
+        }
+        // слоти, які були в попередньому кадрі, а тепер вільні, ховаємо
+        for (let t = 0; t < ITEM_TYPE_KEYS.length; t++) {
+            for (let slot = itemUsed[t]; slot < itemUsedPrev[t]; slot++) {
+                for (let k = 0; k < ITEM_STRIPS; k++) {
+                    const node = itemStripNodes[t][slot][k];
+                    if (node !== undefined && itemStripShown[t][slot][k]) {
+                        setProp(node, "visible", false);
+                        itemStripShown[t][slot][k] = false;
+                    }
+                }
+                const sNode = itemShadowNodes[t][slot];
+                if (sNode !== undefined && itemShadowShown[t][slot]) {
+                    setProp(sNode, "visible", false);
+                    itemShadowShown[t][slot] = false;
+                }
+            }
+            itemUsedPrev[t] = itemUsed[t];
+        }
+        if (animated) {
+            dirty = true; // погойдування: кадр перемальовується й коли камера стоїть
+        }
+    };
+
     // Вимір стрибка кадру (для відкриття дверей): найдовша робота кадру й найбільший проміжок між кадрами за секунду;
     // після відкриття дверей перші кадри логуються окремо
     let maxWork = 0;
@@ -569,7 +748,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
         overflow = 0;
         const tC = Date.now();
-        const spanOpts = { cx: CX, fov: FOV, width: SCREEN_WIDTH, near: NEAR_PLANE, maxDist: VIS_MAX_DIST, minPx: 1, hidden: doorOpen };
+        const spanOpts = { cx: CX, fov: FOV, width: SCREEN_WIDTH, near: NEAR_PLANE, maxDist: VIS_MAX_DIST, minPx: 1, hidden: doorOpen, itemHalf, itemActive };
         const camSpace = spaceAt(SPACES, camX, camZ);
         // тон підлоги й стелі за зоною камери (змінюється лише при переході в іншу зону)
         const zoneNow = camSpace >= 0 ? ZONE_OF_SPACE.get(camSpace) : undefined;
@@ -660,6 +839,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             }
         }
         prevCount = spanRes.count;
+        drawItems(now, cy, sy, camX, camZ);
         }
         if (!idle) {
             for (let ni = 0; ni < NAMES.length; ni++) {
@@ -684,7 +864,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 yd += 360;
             }
             const opened = DOOR_CELLS.filter((_, i) => doorCellOpen[i]).map(d => `${d.col},${d.row}`).join(" ");
-            setHud2(`x ${camX.toFixed(2)}  z ${camZ.toFixed(2)}  yaw ${yd.toFixed(1)}  граней ${spanRes.count}  пул-переповн. ${overflow}  видимість: простори й портали  відкриті двері (col,row): ${opened || "-"}`);
+            setHud2(`x ${camX.toFixed(2)}  z ${camZ.toFixed(2)}  yaw ${yd.toFixed(1)}  граней ${spanRes.count}  пул-переповн. ${overflow}  видимість: простори й портали  відкриті двері (col,row): ${opened || "-"}  спрайтів ${spanRes.spriteCount} (малюється ${itemUsed.reduce((x, y) => x + y, 0)})  призи: ${Object.entries(collected).map(([k, v]) => `${ITEM_TYPES[k]?.label ?? k} ${v}`).join(", ") || "-"} (у карті ${itemActive.reduce((a, b) => a + b, 0)})`);
         }
 
         framesThisSec++;
@@ -770,6 +950,39 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                     </group>
                 );
             })}
+            {/* Призи: спершу тіні на підлозі, потім смуги спрайтів (після стін: обрізані по ближніх гранях, малюються поверх далеких) */}
+            <group>
+                {ITEM_TYPE_KEYS.map((_, t) =>
+                    Array.from({ length: ITEM_SLOTS_PER_TYPE }, (_s, slot) => (
+                        <poster
+                            ref={(n: DomNode) => {
+                                itemShadowNodes[t][slot] = n;
+                            }}
+                            visible={false}
+                            width={64}
+                            height={32}
+                            uri={`${ARTS_BASE_URL}${ITEM_SHADOW.texture}?v=${ASSET_VERSION}`}
+                        />
+                    ))
+                )}
+            </group>
+            <group>
+                {ITEM_TYPE_KEYS.map((type, t) =>
+                    Array.from({ length: ITEM_SLOTS_PER_TYPE }, (_s, slot) =>
+                        Array.from({ length: ITEM_STRIPS }, (_k, k) => (
+                            <poster
+                                ref={(n: DomNode) => {
+                                    itemStripNodes[t][slot][k] = n;
+                                }}
+                                visible={false}
+                                width={128 / ITEM_STRIPS}
+                                height={128}
+                                uri={`${ARTS_BASE_URL}textures/items/strips/${type}_128_w${128 / ITEM_STRIPS}/${type}_128_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
+                            />
+                        ))
+                    )
+                )}
+            </group>
             <rectangle
                 ref={(n: DomNode) => {
                     flashNode = n;
@@ -804,7 +1017,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = inputs => 
     const [status, setStatus] = createSignal(`Завантаження карти ${MAP_NAME}…`);
     onMount(() => {
         const t = Date.now();
-        void loadMap(MAP_URL, KNOWN_TEXTURES, url => fetch(url)).then(r => {
+        void loadMap(MAP_URL, KNOWN_TEXTURES, url => fetch(url), 8000, KNOWN_ITEMS).then(r => {
             if (r.map !== undefined) {
                 console.log(`[v2] map CDN ok: ${r.map.name} за ${Date.now() - t} мс (${MAP_URL})`);
                 setLoaded({ map: r.map, source: "CDN" });

@@ -63,6 +63,9 @@ export interface SpanOptions {
     minPx?: number;
     /** Грані, які не існують зараз (відкриті двері). */
     hidden?: (face: number) => boolean;
+    /** Предмети: півширина у світових одиницях і ознака «лежить» (1) чи підібраний (0); індекс = індекс предмета в рівні. */
+    itemHalf?: Float64Array;
+    itemActive?: Uint8Array;
 }
 
 export interface SpanResult {
@@ -77,12 +80,20 @@ export interface SpanResult {
     ivCount: Uint8Array;
     ivS: Float32Array;
     ivE: Float32Array;
+    /** Видимі предмети (спрайти) від ближнього до дальнього: індекс предмета, екранний інтервал, видимі підінтервали (не закриті ближчими гранями). */
+    spriteCount: number;
+    spriteIds: Int32Array;
+    spriteSx0: Float32Array;
+    spriteSx1: Float32Array;
+    spriteIvCount: Uint8Array;
+    spriteIvS: Float32Array;
+    spriteIvE: Float32Array;
 }
 
 /** Найбільше видимих підінтервалів на грань (колони перед стіною дають кілька). */
 export const MAX_IV = 6;
 
-export function makeSpanResult(n: number): SpanResult {
+export function makeSpanResult(n: number, nSprites = 0): SpanResult {
     return {
         faces: new Int32Array(n),
         count: 0,
@@ -91,7 +102,14 @@ export function makeSpanResult(n: number): SpanResult {
         visPx: new Float32Array(n),
         ivCount: new Uint8Array(n),
         ivS: new Float32Array(n * MAX_IV),
-        ivE: new Float32Array(n * MAX_IV)
+        ivE: new Float32Array(n * MAX_IV),
+        spriteCount: 0,
+        spriteIds: new Int32Array(nSprites),
+        spriteSx0: new Float32Array(nSprites),
+        spriteSx1: new Float32Array(nSprites),
+        spriteIvCount: new Uint8Array(nSprites),
+        spriteIvS: new Float32Array(nSprites * MAX_IV),
+        spriteIvE: new Float32Array(nSprites * MAX_IV)
     };
 }
 
@@ -199,6 +217,7 @@ export function spanVisible(g: FaceGeom, camX: number, camZ: number, yaw: number
     let nk = 0; // кількість закритих інтервалів
     let covered = 0;
     out.count = 0;
+    out.spriteCount = 0;
     for (let oi = 0; oi < nc && covered < W - 1e-6; oi++) {
         const i = order[oi];
         const a = Math.max(0, candA[i]);

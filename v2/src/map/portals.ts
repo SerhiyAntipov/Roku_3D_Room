@@ -138,7 +138,8 @@ function insertCovered(a: number, b: number): void {
 
 /** Видимість від простору камери: те саме, що spanVisible, але лише для граней досяжних просторів. */
 export function spanVisibleSpaces(g: FaceGeom, sp: Spaces, camSpace: number, camX: number, camZ: number, yaw: number, o: SpanOptions, out: SpanResult): void {
-    const cap = g.count * 3 + 64;
+    const nItems = sp.itemX.length;
+    const cap = g.count * 3 + nItems * 2 + 64;
     if (itId.length < cap) {
         itId = new Int32Array(cap);
         itKey = new Float64Array(cap);
@@ -152,6 +153,7 @@ export function spanVisibleSpaces(g: FaceGeom, sp: Spaces, camSpace: number, cam
         slotIdx = new Int32Array(g.count);
     }
     stamp++;
+    out.spriteCount = 0;
     portalStats.items = 0;
     portalStats.spaces = 0;
     top = 0;
@@ -245,6 +247,34 @@ export function spanVisibleSpaces(g: FaceGeom, sp: Spaces, camSpace: number, cam
         }
         portalStats.items += n;
         portalStats.spaces++;
+        // предмети цього простору: інтервал за проєкцією центру ± півширина; як і грані, відсортовані за відстанню, але закриття не додають
+        // (спрайт прозорий по краях), лише обрізаються тим, що ближче
+        const its = sp.itemLists[s];
+        if (o.itemHalf !== undefined) {
+            for (let q = 0; q < its.length; q++) {
+                const it = its[q];
+                if (o.itemActive !== undefined && o.itemActive[it] === 0) {
+                    continue;
+                }
+                const dx = sp.itemX[it] - camX;
+                const dz = sp.itemZ[it] - camZ;
+                const zs = dx * sy + dz * cy;
+                const d2 = dx * dx + dz * dz;
+                if (zs < o.near || d2 > maxD2) {
+                    continue;
+                }
+                const sxc = o.cx + ((dx * cy - dz * sy) / zs) * o.fov;
+                const hw = (o.itemHalf[it] / zs) * o.fov;
+                if (sxc + hw <= wa || sxc - hw >= wb) {
+                    continue;
+                }
+                const i = base + n++;
+                itId[i] = g.count + it;
+                itKey[i] = d2;
+                itA[i] = sxc - hw;
+                itB[i] = sxc + hw;
+            }
+        }
         // сортування за відстанню: відра по 0.5 клітинки, потім догладка
         bucketCount.fill(0);
         for (let i = 0; i < n; i++) {
@@ -277,7 +307,20 @@ export function spanVisibleSpaces(g: FaceGeom, sp: Spaces, camSpace: number, cam
                 continue;
             }
             uncovered(a, b);
-            if (itId[i] >= 0) {
+            if (itId[i] >= g.count) {
+                // спрайт: видимі підінтервали без додавання до закритого
+                if (uVis > 1e-6 && out.spriteCount < out.spriteIds.length) {
+                    const r = out.spriteCount++;
+                    out.spriteIds[r] = itId[i] - g.count;
+                    out.spriteSx0[r] = itA[i];
+                    out.spriteSx1[r] = itB[i];
+                    out.spriteIvCount[r] = uM;
+                    for (let q = 0; q < uM; q++) {
+                        out.spriteIvS[r * MAX_IV + q] = tmpS[q];
+                        out.spriteIvE[r * MAX_IV + q] = tmpE[q];
+                    }
+                }
+            } else if (itId[i] >= 0) {
                 if (uVis > 1e-6) {
                     record(itId[i], a, b);
                     insertCovered(a, b);

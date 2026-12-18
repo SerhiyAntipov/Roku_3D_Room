@@ -4,7 +4,7 @@
     python -I -X utf8 tools/gen_items.py <папка_textures_на_CDN> [--preview doc/items_preview.png]
 
 Спрайти намальовані з видом зверху-збоку (~30 градусів), щоб було видно верхню й бічні грані (псевдооб'єм); малюються у 4x і зменшуються
-(згладжування). Результат: <папка>/items/<імя>_128.webp (lossless) і shadow_128x64.webp. Заміняються справжнім артом із тими самими іменами.
+(згладжування). Результат: <папка>/items/<імя>_128.webp (lossless), смуги 4x32 px у items/strips/<імя>_128_w32/<імя>_128_stripNN.webp і shadow_128x64.webp. Заміняються справжнім артом із тими самими іменами.
 """
 import argparse
 import math
@@ -30,8 +30,18 @@ def shade(c, k):
     return tuple(max(0, min(255, int(v * k))) for v in c[:3]) + (255,)
 
 
+BASE_Y = 120  # основа предмета (нижня точка) на цьому рядку з 128: так само має бути в справжньому арті
+
+
 def finish(im):
-    return im.resize((128, 128), Image.LANCZOS)
+    im = im.resize((128, 128), Image.LANCZOS)
+    box = im.getchannel("A").getbbox()
+    if box is not None:
+        # зсуваємо вертикально, щоб нижня точка опинилась на BASE_Y
+        out = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+        out.paste(im, (0, BASE_Y - box[3]))
+        im = out
+    return im
 
 
 def ellipse(d, cx, cy, rx, ry, fill, outline=None, width=0):
@@ -164,8 +174,13 @@ sprites = {
     "medkit": box((232, 232, 232, 255), (250, 250, 250, 255), (178, 178, 182, 255), (232, 232, 232, 255), cross=True),
     "gem": gem(),
 }
+STRIPS = 4  # смуг на спрайт (для обрізання по межі ближньої грані без стискання текстури)
 for name, im in sprites.items():
     im.save(os.path.join(out, f"{name}_128.webp"), lossless=True)
+    sdir = os.path.join(out, "strips", f"{name}_128_w{128 // STRIPS}")
+    os.makedirs(sdir, exist_ok=True)
+    for k in range(STRIPS):
+        im.crop((k * (128 // STRIPS), 0, (k + 1) * (128 // STRIPS), 128)).save(os.path.join(sdir, f"{name}_128_strip{k:02d}.webp"), lossless=True)
 shadow().save(os.path.join(out, "shadow_128x64.webp"), lossless=True)
 print("записано в", out, ":", ", ".join(f"{n}_128.webp" for n in sprites), ", shadow_128x64.webp")
 

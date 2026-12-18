@@ -3,6 +3,7 @@
 
 import activeMap from "../map/data/bunker1.json"; // вбудована запасна карта
 import { compileMap } from "../map/compile";
+import { KNOWN_ITEMS } from "../config/items";
 import type { CompiledLevel, CompiledMap, MapJson } from "../map/types";
 import { DOOR_TEX_SIZES, TEX_FRAME_TEST, WALL_TEX_H_PX, WALL_TEX_W_PX } from "../constants";
 
@@ -22,7 +23,7 @@ export interface WallDef {
 
 // Карта береться з модуля карт (src/map): JSON → компілятор → відрізки. Основна карта вантажиться з CDN (map/load.ts),
 // вбудована bunker1 лишається запасною, якщо CDN недоступний або карта некоректна.
-const embedded = compileMap(activeMap as MapJson, { knownTextures: KNOWN_TEXTURES });
+const embedded = compileMap(activeMap as MapJson, { knownTextures: KNOWN_TEXTURES, knownItems: KNOWN_ITEMS });
 for (const issue of embedded.issues) {
     console.log(`[v2] embedded map ${issue.severity}: ${issue.message}${issue.col !== undefined ? ` (col ${issue.col}, row ${issue.row})` : ""}`);
 }
