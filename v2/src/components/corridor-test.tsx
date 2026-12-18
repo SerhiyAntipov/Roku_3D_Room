@@ -58,7 +58,7 @@ import { aimAssistTurn, pickTarget, type AimTarget } from "../map/aim";
 import { autoKnifeIfEmpty, cycleWeapon, expireTemp, newWeaponState, pistolBackIfAmmo } from "../map/weapon-logic";
 import { KNIFE_IDX, PISTOL_IDX, WEAPON_BASE, WEAPON_VIEW, WEAPONS } from "../config/weapons";
 import type { EnemyState } from "../map/ai";
-import { ENEMY_AI, ENEMY_CORPSE, ENEMY_LOOT, ENEMY_SPAWN, ENEMY_DEATH_FRAMES, ENEMY_DEATH_FRAME_S, ENEMY_PAIN_FRAME, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
+import { ENEMIES_DISABLED, ENEMY_AI, ENEMY_CORPSE, ENEMY_LOOT, ENEMY_SPAWN, ENEMY_DEATH_FRAMES, ENEMY_DEATH_FRAME_S, ENEMY_PAIN_FRAME, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
 import { CROSSHAIR, MUSIC, STATUS_BAR } from "../config/hud";
 import { getRegistry } from "@roku-sdk/rsg-ts/runtime";
 import { LOADING, MENU_COLUMNS, MENU_GEOMETRY, MENU_HELP, MENU_ITEMS, MENU_LAYOUT, SETTINGS_KEY, SETTINGS_SECTION } from "../config/settings";
@@ -131,7 +131,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
     // Вороги карти й резерв під випадкову появу (ENEMY_SPAWN.poolSize): порожні слоти неактивні й «мертві», займаються при появі
     const N_MAP = LEVEL.enemies.length;
     const POOL_TYPE = Object.keys(ENEMY_SPAWN.types)[0] ?? "soldier";
-    const ENEMIES = [...LEVEL.enemies, ...Array.from({ length: ENEMY_SPAWN.poolSize }, () => ({ type: POOL_TYPE, col: 0, row: 0, x: 0, z: 0 }))];
+    const ENEMIES = [...(ENEMIES_DISABLED ? [] : LEVEL.enemies), ...Array.from({ length: ENEMY_SPAWN.poolSize }, () => ({ type: POOL_TYPE, col: 0, row: 0, x: 0, z: 0 }))];
     const inactiveState = (): EnemyState => ({ ...createEnemyState(0, 0, 0), mode: "dead", t: 999 });
     const actorX = new Float64Array(ENEMIES.length);
     const actorZ = new Float64Array(ENEMIES.length);
@@ -246,8 +246,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                 GEOM.az[df.f] = doorEnds[1];
                 GEOM.bx[df.f] = doorEnds[2];
                 GEOM.bz[df.f] = doorEnds[3];
-                GEOM.mx[df.f] = (doorEnds[0] + doorEnds[2]) / 2;
-                GEOM.mz[df.f] = (doorEnds[1] + doorEnds[3]) / 2;
+                // mx/mz (середина грані) не міняємо: це ключ сортування за відстанню, і грань дверей має лишатися перед порталом у тій самій площині
             }
         }
     };

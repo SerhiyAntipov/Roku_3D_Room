@@ -107,6 +107,9 @@ export const ENEMY_CORPSE: { mode: "leaveSpace" | "timer" | "never"; afterS: num
  * Випадкова поява ворогів (див. doc/enemy-spawning.md). Режим "trickle": раз на випадковий інтервал, поки живих менше maxAlive, ворог з'являється поза полем зору
  * гравця на відстані по шляху [minDistCells, maxDistCells] і з імовірністю alertedChance одразу йде за гравцем. "waves" і "respawn" ще не реалізовані.
  */
+/** Тест: true прибирає всіх ворогів (карткових і випадкових), щоб ганяти картою без бою. */
+export const ENEMIES_DISABLED = false;
+
 export const ENEMY_SPAWN: {
     enabled: boolean;
     mode: "trickle" | "waves" | "respawn";
@@ -124,7 +127,7 @@ export const ENEMY_SPAWN: {
     types: Record<string, number>;
     seed: number;
 } = {
-    enabled: true,
+    enabled: !ENEMIES_DISABLED,
     mode: "trickle",
     poolSize: 10, // слотів резерву під появу (разом з ворогами карти)
     maxAlive: 6, // скільки ворогів живих одночасно (разом з ворогами карти) для появи
