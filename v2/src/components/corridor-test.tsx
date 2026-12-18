@@ -51,7 +51,7 @@ import { buildFaceGeom, makeSpanResult, MAX_IV, spanVisible } from "../map/spans
 import { loadMap } from "../map/load";
 import type { CompiledMap } from "../map/types";
 import { floorDecalRect } from "../map/decal";
-import { createEnemyState, hurtEnemy, lineOfSight, stepEnemy } from "../map/ai";
+import { createEnemyState, hurtEnemy, lineOfSight, shotSoundDue, stepEnemy } from "../map/ai";
 import { makeRng, pickSpawnCell } from "../map/spawn";
 import { rollLoot } from "../map/loot";
 import { aimAssistTurn, pickTarget, type AimTarget } from "../map/aim";
@@ -1618,7 +1618,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
         [fi("idle"), 1.0],
         ...ENEMY_WALK_FRAMES.map((f): [number, number] => [f, 0.09]),
         ...ENEMY_WALK_FRAMES.map((f): [number, number] => [f, 0.09]),
-        ...(["shoot1", "shoot2", "shoot3", "shoot4", "shoot5", "shoot6", "shoot7", "shoot8", "shoot9"] as const).map((n): [number, number] => [fi(n), n === "shoot3" || n === "shoot5" ? 0.12 : 0.15]),
+        ...(["shoot1", "shoot2", "shoot3", "shoot4"] as const).map((n): [number, number] => [fi(n), n === "shoot3" ? 0.12 : 0.15]),
         [fi("idle"), 0.6],
         [fi(ENEMY_PAIN_FRAME), 0.35],
         ...ENEMY_DEATH_FRAMES.map((n): [number, number] => [fi(n), ENEMY_DEATH_FRAME_S]),
@@ -1930,14 +1930,13 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                 const ox = es.x;
                 const oz = es.z;
                 const wasAlerted = es.alerted;
-                const shotsBefore = es.mode === "attack" ? es.shots : 0;
                 // ворог теж не заходить у гравця: відстань між центрами не менша за bodyRadius + радіус гравця (кола, симетрично до руху гравця)
                 ctx.playerBlockR = (ENEMY_TYPES[ENEMIES[a].type]?.bodyRadius ?? 0.75) + radius - ENEMY_AI.radius;
                 stepEnemy(es, ctx, ENEMY_AI, dt);
                 if (!wasAlerted && es.alerted) {
                     playSfx("enemyNotice", es.x, es.z);
                 }
-                if (es.mode === "attack" && es.shots > shotsBefore) {
+                if (shotSoundDue(es, ENEMY_AI)) {
                     playSfx("enemyShot", es.x, es.z);
                 }
                 if (es.x !== ox || es.z !== oz) {

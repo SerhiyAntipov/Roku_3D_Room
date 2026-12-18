@@ -29,6 +29,8 @@ export interface AiConfig {
     pathEveryS: number;
     /** Тривалість кадру «болю» після влучання, с (ворог у цей час не діє). */
     painS: number;
+    /** Звук пострілу стартує раніше за постріл на цей час, с (затримка запуску звуку на пристрої); немає = без випередження. */
+    shotSoundLeadS?: number;
 }
 
 export type EnemyMode = "idle" | "chase" | "attack" | "pain" | "dead";
@@ -44,6 +46,8 @@ export interface EnemyState {
     alerted: boolean;
     /** Скільки пострілів серії вже зроблено. */
     shots: number;
+    /** Для скількох пострілів серії вже програно звук (він стартує раніше за постріл на shotSoundLeadS). */
+    sfxShots: number;
     cooldown: number;
     path: number[]; // комірки шляху (індекс row * cols + col), від найближчої
     pathAge: number;
@@ -67,7 +71,7 @@ export interface AiContext {
     onPlayerHit: (damage: number) => void;
 }
 
-export const createEnemyState = (x: number, z: number, hp: number): EnemyState => ({ x, z, hp, mode: "idle", t: 0, alerted: false, shots: 0, cooldown: 0, path: [], pathAge: 99, moving: false, walkT: 0 });
+export const createEnemyState = (x: number, z: number, hp: number): EnemyState => ({ x, z, hp, mode: "idle", t: 0, alerted: false, shots: 0, sfxShots: 0, cooldown: 0, path: [], pathAge: 99, moving: false, walkT: 0 });
 
 const colOf = (level: CompiledLevel, origin: { x: number }, x: number): number => Math.floor(x - origin.x);
 const rowOf = (level: CompiledLevel, origin: { z: number }, z: number): number => level.rows - 1 - Math.floor(z - origin.z);
@@ -163,6 +167,7 @@ export function hurtEnemy(es: EnemyState, damage: number): boolean {
     es.hp -= damage;
     es.alerted = true;
     es.shots = 0;
+    es.sfxShots = 0;
     es.path = [];
     es.t = 0;
     es.mode = es.hp <= 0 ? "dead" : "pain";
@@ -176,6 +181,7 @@ const setMode = (es: EnemyState, m: EnemyMode): void => {
     es.mode = m;
     es.t = 0;
     es.shots = 0;
+    es.sfxShots = 0;
 };
 
 /** Один крок ШІ ворога (dt, с). Рух: колізії з картою, двері з isDoorOpen. */
@@ -276,4 +282,16 @@ export function stepEnemy(es: EnemyState, ctx: AiContext, cfg: AiConfig, dt: num
     es.z = moved.z;
     es.moving = step > 1e-6;
     es.walkT += es.moving ? dt : 0;
+}
+
+/** Настав час програти звук пострілу (спалах ще попереду на shotSoundLeadS): повертає true один раз на кожен постріл серії. */
+export function shotSoundDue(es: EnemyState, cfg: AiConfig): boolean {
+    if (es.mode !== "attack" || es.sfxShots >= cfg.shotTimesS.length) {
+        return false;
+    }
+    if (es.t + (cfg.shotSoundLeadS ?? 0) >= cfg.shotTimesS[es.sfxShots]) {
+        es.sfxShots++;
+        return true;
+    }
+    return false;
 }

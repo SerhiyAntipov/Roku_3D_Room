@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 import bunker1 from "../data/bunker1.json";
 import { compileMap } from "../compile";
-import { createEnemyState, findPath, hurtEnemy, lineOfSight, stepEnemy, type AiConfig, type AiContext } from "../ai";
+import { createEnemyState, findPath, hurtEnemy, lineOfSight, shotSoundDue, stepEnemy, type AiConfig, type AiContext } from "../ai";
 import type { CompiledMap, MapJson } from "../types";
 
 const KNOWN = ["brick", "testBL", "testTR", "door", "stone", "wood"];
@@ -128,5 +128,36 @@ describe("stepEnemy", () => {
         es.mode = "dead";
         stepEnemy(es, mk(0, 0, []), cfg, 1);
         expect(es.x).toBe(0);
+    });
+});
+
+describe("shotSoundDue (звук раніше за спалах)", () => {
+    const c: AiConfig = { ...cfg, shotTimesS: [0.4], shotSoundLeadS: 0.1 };
+    test("звук лунає за lead до пострілу, один раз на постріл", () => {
+        const es = createEnemyState(0, 0, 3);
+        es.mode = "attack";
+        es.t = 0.29;
+        expect(shotSoundDue(es, c)).toBe(false);
+        es.t = 0.3;
+        expect(shotSoundDue(es, c)).toBe(true);
+        es.t = 0.5;
+        expect(shotSoundDue(es, c)).toBe(false);
+    });
+    test("поза атакою звуку немає, скидання при новій серії", () => {
+        const es = createEnemyState(0, 0, 3);
+        es.t = 1;
+        expect(shotSoundDue(es, c)).toBe(false);
+        es.mode = "attack";
+        expect(shotSoundDue(es, c)).toBe(true);
+        hurtEnemy(es, 1);
+        expect(es.sfxShots).toBe(0);
+    });
+    test("без lead звук разом із пострілом", () => {
+        const es = createEnemyState(0, 0, 3);
+        es.mode = "attack";
+        es.t = 0.39;
+        expect(shotSoundDue(es, { ...c, shotSoundLeadS: undefined })).toBe(false);
+        es.t = 0.4;
+        expect(shotSoundDue(es, { ...c, shotSoundLeadS: undefined })).toBe(true);
     });
 });
