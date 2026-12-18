@@ -25,9 +25,20 @@ export interface LegendEntry {
 }
 
 /** Один поверх (шар) карти. Рядок 0 це найдальший (найбільший z), останній рядок найближчий до початку координат. */
+/** Предмет на підлозі (приз, бонус): тип з конфігу предметів, клітинка й зміщення в ній (0..1, за замовчуванням центр). */
+export interface ItemJson {
+    type: string;
+    col: number;
+    row: number;
+    dx?: number;
+    dz?: number;
+}
+
 export interface LevelJson {
     name: string;
     rows: string[];
+    /** Предмети на підлозі цього поверху. */
+    items?: ItemJson[];
 }
 
 export interface MapJson {
@@ -93,6 +104,15 @@ export interface CompiledStairs {
 
 export type CompiledCell = { type: "wall"; texture: string } | { type: "door"; texture: string; edge: DoorEdge } | { type: "floor" };
 
+export interface CompiledItem {
+    type: string;
+    col: number;
+    row: number;
+    /** Світові координати центру предмета. */
+    x: number;
+    z: number;
+}
+
 export interface CompiledLevel {
     name: string;
     cols: number;
@@ -102,6 +122,7 @@ export interface CompiledLevel {
     walls: WallSegment[];
     doors: CompiledDoor[];
     stairs: CompiledStairs[];
+    items: CompiledItem[];
     /** Старт гравця на цьому поверсі (якщо є). */
     start?: { x: number; z: number; yawDeg: number };
     /** Обмежувальний прямокутник усіх прохідних комірок. */
@@ -119,6 +140,8 @@ export interface CompiledMap {
 export interface CompileOptions {
     /** Дозволені id текстур; якщо задано, невідомі id дають помилку. */
     knownTextures?: string[];
+    /** Дозволені типи предметів; якщо задано, невідомі типи дають помилку. */
+    knownItems?: string[];
 }
 
 export interface CompileResult {

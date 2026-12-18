@@ -31,6 +31,11 @@ export interface Spaces {
     faceSpace: Int16Array;
     faceLists: Int32Array[];
     portals: Portal[][];
+    /** Предмети: координати, простір і списки за просторами (індекси в level.items). */
+    itemX: Float64Array;
+    itemZ: Float64Array;
+    itemSpace: Int16Array;
+    itemLists: Int32Array[];
     cols: number;
     rows: number;
     originX: number;
@@ -170,6 +175,21 @@ export function buildSpaces(level: CompiledLevel, origin: { x: number; z: number
             }
         }
     }
+    // предмети: простір клітинки, на якій лежать
+    const nItems = level.items.length;
+    const itemX = new Float64Array(nItems);
+    const itemZ = new Float64Array(nItems);
+    const itemSpace = new Int16Array(nItems).fill(-1);
+    const itemLists: number[][] = Array.from({ length: count }, () => []);
+    level.items.forEach((it, i) => {
+        itemX[i] = it.x;
+        itemZ[i] = it.z;
+        const s = cellSpace[it.row * cols + it.col];
+        itemSpace[i] = s;
+        if (s >= 0) {
+            itemLists[s].push(i);
+        }
+    });
     return {
         count,
         kind,
@@ -177,6 +197,10 @@ export function buildSpaces(level: CompiledLevel, origin: { x: number; z: number
         faceSpace,
         faceLists: lists.map(l => Int32Array.from(l)),
         portals,
+        itemX,
+        itemZ,
+        itemSpace,
+        itemLists: itemLists.map(l => Int32Array.from(l)),
         cols,
         rows,
         originX: origin.x,

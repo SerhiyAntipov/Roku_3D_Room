@@ -426,12 +426,15 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 // Видима частина смуги: найбільший перетин із видимими підінтервалами грані (що закрито ближчими, не малюється)
                 let vl = 0;
                 let vr = 0;
-                if (ok && prevOk && strR > strL) {
+                if (ok && prevOk && strR > strL && strR > 0 && strL < SCREEN_WIDTH) {
                     let best = 0.99;
                     const ivBase = sr * MAX_IV;
                     for (let q = 0; q < spanRes.ivCount[sr]; q++) {
-                        const lo = Math.max(Math.round(spanRes.ivS[ivBase + q]), strL);
-                        const hi = Math.min(Math.round(spanRes.ivE[ivBase + q]), strR);
+                        // до краю екрана смугу не обрізаємо (вузол виходить за екран, текстура не стискається); обрізаємо лише по межі ближньої грані
+                        const ivs = spanRes.ivS[ivBase + q];
+                        const ive = spanRes.ivE[ivBase + q];
+                        const lo = ivs <= 0.5 ? strL : Math.max(Math.round(ivs), strL);
+                        const hi = ive >= SCREEN_WIDTH - 0.5 ? strR : Math.min(Math.round(ive), strR);
                         if (hi - lo > best) {
                             best = hi - lo;
                             vl = lo;

@@ -9,6 +9,7 @@ import type {
     CompiledDoor,
     CompiledLevel,
     CompiledMap,
+    CompiledItem,
     CompiledStairs,
     DoorEdge,
     LegendEntry,
@@ -303,6 +304,26 @@ export function compileMap(json: MapJson, options: CompileOptions = {}): Compile
             curEnd = f.a1;
         }
 
+        // предмети: тип відомий, клітинка в межах карти й це підлога (не стіна й не двері)
+        const items: CompiledItem[] = [];
+        for (const it of lv.items ?? []) {
+            if (options.knownItems && !options.knownItems.includes(it.type)) {
+                err(`Невідомий тип предмета «${it.type}»`, li, it.col, it.row);
+                continue;
+            }
+            if (!inside(it.col, it.row) || cells[it.row][it.col].type !== "floor") {
+                err(`Предмет «${it.type}» має лежати на підлозі всередині карти`, li, it.col, it.row);
+                continue;
+            }
+            const dx = it.dx ?? 0.5;
+            const dz = it.dz ?? 0.5;
+            if (dx < 0 || dx > 1 || dz < 0 || dz > 1) {
+                err(`Предмет «${it.type}»: зміщення dx, dz у межах 0..1`, li, it.col, it.row);
+                continue;
+            }
+            items.push({ type: it.type, col: it.col, row: it.row, x: cellX(it.col) + dx, z: cellZ(it.row) + dz });
+        }
+
         levels.push({
             name: lv.name,
             cols,
@@ -311,6 +332,7 @@ export function compileMap(json: MapJson, options: CompileOptions = {}): Compile
             walls,
             doors,
             stairs,
+            items,
             start,
             bounds: { minX: cellX(minC), maxX: cellX(maxC) + 1, minZ: cellZ(maxR), maxZ: cellZ(minR) + 1 }
         });
