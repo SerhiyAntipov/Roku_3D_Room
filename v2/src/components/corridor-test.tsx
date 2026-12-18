@@ -36,7 +36,7 @@ import {
     WALL_CELL,
     WALL_TEX_W_PX
 } from "../constants";
-import { ACTION_MESSAGE_MS, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
+import { ACTION_MESSAGE_MS, AUTO_DOORS, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
 import type { HoldAction, PressAction } from "../config/controls";
 import { moveWithCollision } from "../map/collision";
 import { ENV, resolveTint } from "../config/environment";
@@ -52,7 +52,7 @@ import { floorDecalRect } from "../map/decal";
 import { createEnemyState, lineOfSight, stepEnemy } from "../map/ai";
 import type { EnemyState } from "../map/ai";
 import { ENEMY_AI, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
-import { STATUS_BAR } from "../config/hud";
+import { MUSIC, STATUS_BAR } from "../config/hud";
 import { AUTO_PICKUP_RANGE, ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
 
@@ -257,6 +257,7 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     const [vHealth, setVHealth] = createSignal(String(PLAYER_STATS.hp));
     const [vAmmo, setVAmmo] = createSignal(String(PLAYER_STATS.ammo));
     const [hpColor, setHpColor] = createSignal(STATUS_BAR.color);
+    const [musicOn, setMusicOn] = createSignal(MUSIC.enabledByDefault);
     let score = 0;
     let lives: number = PLAYER_STATS.lives;
 
@@ -420,6 +421,42 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
     };
 
     /** Підбір призу/бонусу поруч. Призів у картах ще немає, тому завжди false; тут буде пошук у радіусі INTERACTION.pickupRangeCells. */
+    /** Автодвері: відчиняє двері, до яких підійшли гравець чи ворог, і зачиняє ті, від яких усі відійшли. */
+    const doorFarT = new Float64Array(DOOR_CELLS.length);
+    const updateAutoDoors = (dtS: number): void => {
+        const openR2 = AUTO_DOORS.openRangeCells * AUTO_DOORS.openRangeCells;
+        const closeR2 = AUTO_DOORS.closeRangeCells * AUTO_DOORS.closeRangeCells;
+        for (let i = 0; i < DOOR_CELLS.length; i++) {
+            const d = DOOR_CELLS[i];
+            const dx = MAP.origin.x + d.col + 0.5;
+            const dz = MAP.origin.z + (LEVEL.rows - 1 - d.row) + 0.5;
+            let near = (curX - dx) ** 2 + (curZ - dz) ** 2; // найближча до дверей істота (квадрат відстані)
+            for (let a = 0; a < ENEMIES.length; a++) {
+                if (enemyState[a].mode !== "dead") {
+                    near = Math.min(near, (actorX[a] - dx) ** 2 + (actorZ[a] - dz) ** 2);
+                }
+            }
+            if (!doorCellOpen[i]) {
+                if (near <= openR2) {
+                    doorCellOpen[i] = true;
+                    doorFarT[i] = 0;
+                    dirty = true;
+                    console.log(`[v2] autoDoor open door=${i}`);
+                }
+            } else if (near > closeR2) {
+                doorFarT[i] += dtS;
+                if (doorFarT[i] >= AUTO_DOORS.closeDelayS) {
+                    doorCellOpen[i] = false;
+                    doorFarT[i] = 0;
+                    dirty = true;
+                    console.log(`[v2] autoDoor close door=${i}`);
+                }
+            } else {
+                doorFarT[i] = 0;
+            }
+        }
+    };
+
     /** Підбирає предмет i: лічильник, ефект (патрони, здоров'я), повідомлення. */
     const collectItem = (i: number, how: string, dist: number): void => {
         itemActive[i] = 0;
@@ -481,6 +518,12 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         }
     };
 
+    const toggleMusic = (): void => {
+        setMusicOn(!musicOn());
+        say(musicOn() ? "Музика: увімкнена" : "Музика: вимкнена");
+        console.log(`[v2] action toggleMusic on=${musicOn()}`);
+    };
+
     const toggleCamera = (): void => {
         auto = !auto;
         if (auto) {
@@ -500,6 +543,8 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
             shoot();
         } else if (action === "openDoor") {
             openDoor();
+        } else if (action === "toggleMusic") {
+            toggleMusic();
         } else {
             toggleCamera();
         }
@@ -1061,6 +1106,9 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
         curYaw = yaw;
         if (!auto && !playerDead) {
             autoPickUp();
+            if (AUTO_DOORS.enabled) {
+                updateAutoDoors(dt);
+            }
             const ctx = { level: LEVEL, origin: MAP.origin, playerX: camX, playerZ: camZ, isDoorOpen: isDoorOpenAt, rand: Math.random, onPlayerHit, openDoor: (col: number, row: number): void => {
                 const di = DOOR_CELLS.findIndex(d => d.col === col && d.row === row);
                 if (di >= 0 && !doorCellOpen[di]) {
@@ -1410,6 +1458,12 @@ const World = (props: { inputs: Inputs; map: CompiledMap; source: string }) => {
                 translation={[0, SCREEN_HEIGHT - STATUS_BAR.height - 70]}
                 width={SCREEN_WIDTH}
                 height={60}
+            />
+            <audio
+                content={<contentNode url={`${ARTS_BASE_URL}${MUSIC.uri}?v=${ASSET_VERSION}`} streamFormat="wav" />}
+                loop={true}
+                control={musicOn() ? "play" : "stop"}
+                onState={(st: string) => console.log(`[v2] audio state=${st}`)}
             />
             <poster uri={`${ARTS_BASE_URL}${STATUS_BAR.uri}?v=${ASSET_VERSION}`} width={STATUS_BAR.width} height={STATUS_BAR.height} translation={[0, SCREEN_HEIGHT - STATUS_BAR.height]} />
             {(

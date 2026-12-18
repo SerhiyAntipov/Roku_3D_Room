@@ -7,7 +7,7 @@
 export type HoldAction = "moveForward" | "moveBack" | "turnLeft" | "turnRight";
 
 /** Дії одноразові (спрацьовують при натисканні). */
-export type PressAction = "interact" | "shoot" | "openDoor" | "toggleCamera";
+export type PressAction = "interact" | "shoot" | "openDoor" | "toggleCamera" | "toggleMusic";
 
 /** Утримувані клавіші. */
 export const HOLD_BINDINGS: Record<string, HoldAction> = {
@@ -21,6 +21,7 @@ export const HOLD_BINDINGS: Record<string, HoldAction> = {
 export const PRESS_BINDINGS: Record<string, PressAction> = {
     OK: "shoot",
     replay: "interact", // кнопка Replay (кругла стрілка): двері перед тобою -> відкрити/зачинити; приз чи бонус поруч -> забрати
+    fwd: "toggleMusic", // кнопка перемотки вперед: музика вкл/викл
     play: "toggleCamera" // перемикає ручне керування й авто-демо камери (для замірів)
 };
 
@@ -44,6 +45,15 @@ export const INTERACTION = {
     doorRangeCells: 2.0,
     doorAngleDeg: 40,
     pickupRangeCells: 1.0 // радіус, у якому OK підбирає приз або бонус (призів на картах ще немає)
+};
+
+/** Автоматичні двері (ручний режим): відчиняються, коли гравець чи ворог підійшов ближче openRange до центра комірки дверей, зачиняються,
+ * коли всі відійшли далі closeRange довше closeDelayS. closeRange > openRange, щоб двері не тремтіли на межі. Кнопка Replay працює як і раніше. */
+export const AUTO_DOORS = {
+    enabled: true,
+    openRangeCells: 1.4,
+    closeRangeCells: 1.9,
+    closeDelayS: 0.6
 };
 
 /** Постріл: поки лише спалах і запис у лог (цілей немає). */

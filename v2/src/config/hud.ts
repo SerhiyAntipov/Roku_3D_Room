@@ -20,3 +20,6 @@ export const STATUS_BAR = {
         ammo: { cx: 814, w: 86 }
     }
 };
+
+/** Фонова музика (tools/gen_music.py): петля WAV на CDN. */
+export const MUSIC = { uri: "audio/theme_bunker.wav", enabledByDefault: true };
