@@ -45,6 +45,8 @@ interface LoadingScreenProps {
 const font = (size: number) => <font uri={STATUS_BAR.font} size={size} />;
 
 export function LoadingScreen(props: LoadingScreenProps) {
+    // довга назва (3D ROOM BATTLE) у панелі шириною TITLE_W не вміщується шрифтом 84, тому менший кегль
+    const titleSize = (): number => (props.title.length > 10 ? 64 : 84);
     const p = (): number => Math.max(0, Math.min(100, Math.floor(props.percent)));
     return (
         <group id="loading-screen">
@@ -55,8 +57,8 @@ export function LoadingScreen(props: LoadingScreenProps) {
                     <poster loadSync uri={LOADING_ART.slot} width={SLOT_W} height={SLOT_H} translation={[SCREEN_W / 2 - SLOT_OFFSET - SLOT_W, SLOT_Y]} />
                     <poster loadSync uri={LOADING_ART.slot} width={SLOT_W} height={SLOT_H} translation={[SCREEN_W / 2 + SLOT_OFFSET, SLOT_Y]} />
                     {/* назва по центру панелі (по вертикалі й горизонталі) з тінню, як на відсотках */}
-                    <label font={font(84)} color="0x001040FF" text={props.title} horizAlign="center" vertAlign="center" translation={[3, TITLE_Y + 4]} width={SCREEN_W} height={TITLE_H} />
-                    <label font={font(84)} color="0xFFFFFFFF" text={props.title} horizAlign="center" vertAlign="center" translation={[0, TITLE_Y]} width={SCREEN_W} height={TITLE_H} />
+                    <label font={font(titleSize())} color="0x001040FF" text={props.title} horizAlign="center" vertAlign="center" translation={[3, TITLE_Y + 4]} width={SCREEN_W} height={TITLE_H} />
+                    <label font={font(titleSize())} color="0xFFFFFFFF" text={props.title} horizAlign="center" vertAlign="center" translation={[0, TITLE_Y]} width={SCREEN_W} height={TITLE_H} />
                     {/* заливка: одна картинка, обрізана групою до ширини прогресу */}
                     <group translation={[WIN_X, WIN_Y]} clippingRect={[0, 0, (WIN_W * p()) / 100, WIN_H]}>
                         <poster loadSync uri={LOADING_ART.barFill} width={WIN_W} height={WIN_H} loadDisplayMode="scaleToFill" />

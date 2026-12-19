@@ -1,4 +1,4 @@
-// Звукові ефекти: WAV на CDN (sound/wav/<файл>.wav, отримані з MP3 скриптом tools/mp3_to_wav.py), грає SoundEffect Roku (до 4 одночасно).
+// Звукові ефекти: WAV на CDN (themes/<тема>/sound/wav/<файл>.wav, інтерфейсні common/sound/wav/, отримані з MP3 скриптом tools/mp3_to_wav.py), грає SoundEffect Roku (до 4 одночасно).
 // Подія -> набір файлів (вибір випадковий). volume 0..100, 50 = звичайна. Звуки світу гаснуть із відстанню до SFX_HEARD_DIST комірок.
 
 export interface SfxDef {
@@ -32,6 +32,8 @@ export const SFX_MAX_CHANNELS = 3;
 export const SFX_MAX_LEN_S = 4;
 
 export const SFX_BASE = "sound/wav/";
+/** Звуки інтерфейсу, спільні для всіх тем: лежать у common/sound/wav/, решта в themes/<id>/sound/wav/. */
+export const COMMON_SFX: string[] = ["menu-toggle", "menu-select"];
 export const SFX_HEARD_DIST = 14;
 /**
  * Roku тримає завантаженими не більше 10 звуків SoundEffect одночасно (новий витісняє найстаріший, play витісненого мовчить: state=notready).

@@ -4,8 +4,8 @@
     python -I -X utf8 tools/check_map.py <карта.json> [--cdn C:/xampp/htdocs/cdn/v_1_0_1_3D_Room]
 
 Для кожної текстури карти (wall/door у легенді) перевіряє цілу текстуру й набори смуг за LEVEL_STRIPS і розмірами
-з v2/src/constants.ts (WALL_TEX_W_PX x WALL_TEX_H_PX, DOOR_TEX_SIZES): textures/walls|doors/<імя>.webp і
-textures/walls|doors/strips/<імя>_w<ширина>/<імя>_strip<NN>.webp. Код виходу 1, якщо чогось бракує.
+з v2/src/constants.ts (WALL_TEX_W_PX x WALL_TEX_H_PX, DOOR_TEX_SIZES): themes/<тема>/textures/walls|doors/<імя>.webp і
+themes/<тема>/textures/walls|doors/strips/<імя>_w<ширина>/<імя>_strip<NN>.webp. Код виходу 1, якщо чогось бракує.
 """
 import argparse
 import json
@@ -16,6 +16,7 @@ from pathlib import Path
 ap = argparse.ArgumentParser()
 ap.add_argument("map")
 ap.add_argument("--cdn", default="C:/xampp/htdocs/cdn/v_1_0_1_3D_Room")
+ap.add_argument("--theme", default="retro")
 a = ap.parse_args()
 
 consts = Path(__file__).resolve().parent.parent / "v2" / "src" / "constants.ts"
@@ -50,7 +51,7 @@ def tex_name(kind: str) -> str:
 
 
 KNOWN = {"brick", "door", "stone", "wood"}  # як KNOWN_TEXTURES у v2/src/room/corridor.ts
-cdn = Path(a.cdn)
+cdn = Path(a.cdn) / "themes" / a.theme
 missing = [f"невідомий id текстури: {k}" for k in sorted(used - KNOWN)]
 used = used & KNOWN
 total = 0

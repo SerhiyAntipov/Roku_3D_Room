@@ -1,7 +1,7 @@
 """Генерує оригінальну музичну петлю в дусі Wolfenstein 3D (темний мінор, рубаний бас, FM-«металофон», барабани) без семплів.
 
 Запуск:
-    python -I -X utf8 tools/gen_music.py [--out C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/audio/theme_bunker.wav] [--seed 7]
+    python -I -X utf8 tools/gen_music.py [--out C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/themes/retro/audio/theme_bunker.wav] [--seed 7]
 
 Моно 44100 Гц; MP3 128 кбіт/с (Roku Audio стабільно стримить MP3; WAV 22 кГц по http лишався в стані startup) або WAV PCM. Темп 138, 32 такти ~ 56 с, кінець підхоплює початок (loop).
 Мелодії й акорди написані тут нотами (не копія жодного відомого твору).
@@ -19,7 +19,7 @@ STEP = BEAT / 2  # вісімка
 BARS = 32
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--out", default="C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/audio/theme_bunker.mp3", help=".mp3 (потрібен pip install lameenc) або .wav")
+ap.add_argument("--out", default="C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/themes/retro/audio/theme_bunker.mp3", help=".mp3 (потрібен pip install lameenc) або .wav")
 ap.add_argument("--seed", type=int, default=7)
 a = ap.parse_args()
 rng = np.random.default_rng(a.seed)

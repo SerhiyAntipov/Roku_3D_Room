@@ -17,7 +17,7 @@ const configuration: RokuConfig = {
             currentLogLevel: "ERROR"
         },
         manifestEntries: {
-            title: buildType === "production" ? "3D Room" : `3D Room (${buildType})`,
+            title: buildType === "production" ? "3D Room Battle" : `3D Room Battle (${buildType})`,
             major_version: 1,
             minor_version: 0,
             build_version: 0,

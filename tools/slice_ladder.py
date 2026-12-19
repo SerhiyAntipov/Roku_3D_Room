@@ -4,7 +4,7 @@
 Запуск:
     python -I -X utf8 tools/slice_ladder.py <файл.webp> [--widths 8,16,32,64]
 Приклад:
-    python -I -X utf8 tools/slice_ladder.py C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/textures/walls/wall_brick_128x256.webp
+    python -I -X utf8 tools/slice_ladder.py C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/themes/retro/textures/walls/wall_brick_128x256.webp
 
 Результат: <папка файлу>/strips/<імʼя> (walls/strips або doors/strips)_w<ширина>/<імʼя>_stripNN.webp (lossless, як у slice_textures.py).
 Після додавання або зміни файлів на CDN збільшити ASSET_VERSION у v2/src/constants.ts (Roku кешує навіть невдалі відповіді за URL).

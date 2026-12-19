@@ -3,7 +3,7 @@
 Запуск:
     python -I -X utf8 tools/import_weapon_sheet.py <аркуш.png> <імя> <папка_textures_на_CDN> [--preview doc/weapon_<імя>.png]
 Приклад:
-    python -I -X utf8 tools/import_weapon_sheet.py C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/textures/sources/gun.png pistol C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/textures
+    python -I -X utf8 tools/import_weapon_sheet.py C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/themes/retro/sources/textures/gun.png pistol C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/themes/retro/textures
 
 Кадри ріжуться за рівною сіткою (межі колонок лежать у прогалинах між кадрами, це перевіряється), кожен кадр зберігає своє положення в клітинці,
 тож рука не «стрибає»: основа рукава внизу кадру. Усі кадри однакового розміру (вивід у консоль). Номери по рядках: 0..4 верхній ряд, 5..9 нижній.

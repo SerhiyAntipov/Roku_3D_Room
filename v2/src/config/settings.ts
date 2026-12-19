@@ -52,7 +52,7 @@ export const MENU_LAYOUT = computeMenuLayout(MENU_ITEMS, MENU_BLOCKS, MENU_GEOME
 
 /** Екран завантаження. */
 export const LOADING = {
-    title: "3D ROOM",
+    title: "3D ROOM BATTLE",
     loadingText: "LOADING",
     readyText: "PRESS OK",
     /** Чекати натискання OK після завантаження (інакше гра стартує сама). */

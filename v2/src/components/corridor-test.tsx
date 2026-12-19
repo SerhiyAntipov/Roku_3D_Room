@@ -11,7 +11,8 @@ import { createEffect, createSignal, onCleanup, onMount, Show, setProp, untrack 
 
 import {
     APP_BUILD,
-    ARTS_BASE_URL,
+    THEME_URL,
+    COMMON_URL,
     ASSET_VERSION,
     MAP_NAME,
     CORRIDOR_AUTO_CAMERA_DEFAULT,
@@ -67,7 +68,7 @@ import { LOADING_ART, LoadingScreen } from "./loading-screen";
 import { createAppLoading, type AppLoading } from "../models/appLoading";
 import { creep } from "../models/appLoadingModel";
 import { cycleValue, defaultValues, formatValue, moveColumn, moveRow, parseSettings, serializeSettings, type MenuItem, type MenuValues, type SettingValue } from "../map/settings-logic";
-import { SFX, SFX_BASE, SFX_CORE, SFX_HEARD_DIST, SFX_MAX_CHANNELS, SFX_MAX_LEN_S } from "../config/sounds";
+import { SFX, COMMON_SFX, SFX_BASE, SFX_CORE, SFX_HEARD_DIST, SFX_MAX_CHANNELS, SFX_MAX_LEN_S } from "../config/sounds";
 import { AUTO_PICKUP_RANGE, ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
 
@@ -100,9 +101,9 @@ const texDir = (name: string): string => (name.startsWith("door") ? "doors" : "w
 const levelUri = (name: string, level: number, k: number): string => {
     const l = LEVELS[level];
     if (l.n === 1) {
-        return `${ARTS_BASE_URL}textures/${texDir(name)}/${name}.webp?v=${ASSET_VERSION}`;
+        return `${THEME_URL}textures/${texDir(name)}/${name}.webp?v=${ASSET_VERSION}`;
     }
-    return `${ARTS_BASE_URL}textures/${texDir(name)}/strips/${name}_w${l.w}/${name}_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`;
+    return `${THEME_URL}textures/${texDir(name)}/strips/${name}_w${l.w}/${name}_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`;
 };
 
 type Inputs = Parameters<AnchorNodeImplementation<typeof CorridorDescriptor>>[0];
@@ -413,7 +414,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
     const sfxVol: Record<string, number> = {};
     const sfxCounted: Record<string, boolean> = {};
     const sfxPending: Record<string, number> = {}; // файл -> час спроби play, коли звук ще не був завантажений (грає, щойно завантажиться)
-    const sfxUrl = (file: string): string => `${ARTS_BASE_URL}${SFX_BASE}${file}.wav?v=${ASSET_VERSION}`;
+    const sfxUrl = (file: string): string => `${COMMON_SFX.includes(file) ? COMMON_URL : THEME_URL}${SFX_BASE}${file}.wav?v=${ASSET_VERSION}`;
     let voiceNode: DomNode | undefined; // спільний вузол для рідкісних звуків поза SFX_CORE
     let voiceFile = "";
     let voiceReady = false;
@@ -2252,7 +2253,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                     ceilingNode = n;
                 }}
                 visible={ENV.ceilingEnabled}
-                uri={`${ARTS_BASE_URL}${ENV.ceilingTexture}?v=${ASSET_VERSION}`}
+                uri={`${THEME_URL}${ENV.ceilingTexture}?v=${ASSET_VERSION}`}
                 onLoadStatus={trackLoad}
                 translation={[0, 0]}
                 width={SCREEN_WIDTH}
@@ -2263,7 +2264,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                 ref={(n: DomNode) => {
                     floorNode = n;
                 }}
-                uri={`${ARTS_BASE_URL}${ENV.floorTexture}?v=${ASSET_VERSION}`}
+                uri={`${THEME_URL}${ENV.floorTexture}?v=${ASSET_VERSION}`}
                 onLoadStatus={trackLoad}
                 translation={[0, CY]}
                 width={SCREEN_WIDTH}
@@ -2301,7 +2302,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                             visible={false}
                             width={64}
                             height={32}
-                            uri={`${ARTS_BASE_URL}${ITEM_SHADOW.texture}?v=${ASSET_VERSION}`}
+                            uri={`${THEME_URL}${ITEM_SHADOW.texture}?v=${ASSET_VERSION}`}
                             onLoadStatus={trackLoad}
                         />
                     ))
@@ -2318,7 +2319,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                             visible={false}
                             width={64}
                             height={32}
-                            uri={`${ARTS_BASE_URL}${ITEM_SHADOW.texture}?v=${ASSET_VERSION}`}
+                            uri={`${THEME_URL}${ITEM_SHADOW.texture}?v=${ASSET_VERSION}`}
                         />
                     ))
                 )}
@@ -2335,7 +2336,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                                 visible={false}
                                 width={128 / ITEM_STRIPS}
                                 height={128}
-                                uri={`${ARTS_BASE_URL}textures/items/strips/${type}_128_w${128 / ITEM_STRIPS}/${type}_128_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
+                                uri={`${THEME_URL}textures/items/strips/${type}_128_w${128 / ITEM_STRIPS}/${type}_128_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
                                 onLoadStatus={trackLoad}
                             />
                         ))
@@ -2354,7 +2355,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                                     visible={false}
                                     width={ENEMY_FRAME_INFO[f].canvasW / ENEMY_STRIPS}
                                     height={ENEMY_FRAME_INFO[f].canvasH}
-                                    uri={`${ARTS_BASE_URL}textures/enemies/${type}/strips/${type}_${fname}_w${ENEMY_FRAME_INFO[f].canvasW / ENEMY_STRIPS}/${type}_${fname}_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
+                                    uri={`${THEME_URL}textures/enemies/${type}/strips/${type}_${fname}_w${ENEMY_FRAME_INFO[f].canvasW / ENEMY_STRIPS}/${type}_${fname}_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
                                     onLoadStatus={trackLoad}
                                 />
                             ))
@@ -2374,7 +2375,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                                 visible={false}
                                 width={128 / ITEM_STRIPS}
                                 height={128}
-                                uri={`${ARTS_BASE_URL}textures/items/strips/${type}_128_w${128 / ITEM_STRIPS}/${type}_128_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
+                                uri={`${THEME_URL}textures/items/strips/${type}_128_w${128 / ITEM_STRIPS}/${type}_128_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
                                 onLoadStatus={trackLoad}
                             />
                         ))
@@ -2390,7 +2391,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                         visible={false}
                         width={Math.round(wp.frameW * WEAPON_VIEW.scale)}
                         height={Math.round(wp.frameH * WEAPON_VIEW.scale)}
-                        uri={`${ARTS_BASE_URL}${WEAPON_BASE}${wp.id}_${fi2}.webp?v=${ASSET_VERSION}`}
+                        uri={`${THEME_URL}${WEAPON_BASE}${wp.id}_${fi2}.webp?v=${ASSET_VERSION}`}
                         onLoadStatus={trackLoad}
                     />
                 ))
@@ -2495,7 +2496,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                 ref={(n: DomNode) => {
                     musicNode = n;
                 }}
-                uri={`${ARTS_BASE_URL}${MUSIC.uri}?v=${ASSET_VERSION}`}
+                uri={`${THEME_URL}${MUSIC.uri}?v=${ASSET_VERSION}`}
                 volume={musicVol}
                 onLoadStatus={(st: string) => {
                     console.log(`[v2] music loadStatus=${st}`);
@@ -2514,7 +2515,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                     }
                 }}
             />
-            <poster onLoadStatus={trackLoad} uri={`${ARTS_BASE_URL}${STATUS_BAR.uri}?v=${ASSET_VERSION}`} width={STATUS_BAR.width} height={STATUS_BAR.height} translation={[0, SCREEN_HEIGHT - STATUS_BAR.height]} />
+            <poster onLoadStatus={trackLoad} uri={`${THEME_URL}${STATUS_BAR.uri}?v=${ASSET_VERSION}`} width={STATUS_BAR.width} height={STATUS_BAR.height} translation={[0, SCREEN_HEIGHT - STATUS_BAR.height]} />
             {(
                 [
                     ["floor", vFloor],
@@ -2560,7 +2561,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
     );
 };
 
-const MAP_URL = `${ARTS_BASE_URL}maps/${MAP_NAME}.json?v=${ASSET_VERSION}`;
+const MAP_URL = `${THEME_URL}maps/${MAP_NAME}.json?v=${ASSET_VERSION}`;
 
 /** Точка входу: вантажить карту з CDN, при невдачі бере вбудовану, потім показує сцену. */
 const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = (inputs, outputs) => {

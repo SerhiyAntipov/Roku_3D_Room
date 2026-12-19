@@ -14,7 +14,7 @@
 ## CDN (арти)
 - Локально: `C:\xampp\htdocs\cdn\v_1_0_1_3D_Room\` (запит `http://192.168.0.100/cdn/v_1_0_1_3D_Room/...`).
 - Продовий URL: `https://cdn.slotstv.xyz/games/slots1/v_1_0_1_3D_Room/` (файлів там ще немає, віддає 404).
-- Текстури лежать у `textures/`. Генератор тестових текстур: `tools/gen_textures.py` (виводить lossless; поточні файли на CDN власник перетиснув у quality 90).
+- Усе розкладено по темах: `themes/<id>/{textures,sound,audio,maps,sources}` і `common/` (деталі: `textures-cleanup.md`, `game-themes.md`). Генератор тестових текстур: `tools/gen_textures.py` (виводить lossless; поточні файли на CDN власник перетиснув у quality 90).
 
 ## Структура репозиторію
 ```

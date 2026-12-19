@@ -3,7 +3,7 @@
 Статус: реалізовано (2026-12-18). Конфіг: `v2/src/config/weapons.ts`, логіка вибору: `v2/src/map/weapon-logic.ts` (чиста, з тестами), малювання й атаки: `corridor-test.tsx`.
 
 ## Арт
-`tools/import_weapon_sheet.py` ріже аркуш 5×2 (вихідник `textures/sources/gun.png`) у `textures/weapons/<id>_0..9.webp` (рівна сітка, основа рукава внизу кадру, рука не «стрибає»).
+`tools/import_weapon_sheet.py` ріже аркуш 5×2 (вихідник `themes/retro/sources/textures/gun.png`) у `themes/retro/textures/weapons/<id>_0..9.webp` (рівна сітка, основа рукава внизу кадру, рука не «стрибає»).
 - `pistol_*` (132×189): 0-1 спокій, 2 постріл зі спалахом, 3-9 віддача й повернення.
 - `knife_*` (135×189): 0-1 стійка, 2 замах, 3-5 удар із розмахом, 6-9 повернення.
 Малюється по центру внизу над панеллю стану (`WEAPON_VIEW`: scale 1,6, bottomY 596), із погойдуванням при ході й опусканням при зміні зброї та смерті.

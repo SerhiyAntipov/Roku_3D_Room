@@ -1,4 +1,4 @@
-# 3D Room
+# 3D Room Battle
 
 The canonical minimal RSG SDK app — the scaffold produced by `npx rk create`.
 

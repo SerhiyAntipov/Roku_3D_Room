@@ -9,7 +9,7 @@ import { createSignal, onCleanup, onMount, setProp } from "@roku-sdk/solid";
 
 import {
     APP_BUILD,
-    ARTS_BASE_URL,
+    THEME_URL,
     FOV,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
@@ -30,7 +30,7 @@ const SkyTestDescriptor: AnchorNodeDescriptor = {
 };
 
 const DEG = Math.PI / 180;
-const SKY_URI = `${ARTS_BASE_URL}textures/sky_horizon_1536x1280.webp`;
+const SKY_URI = `${THEME_URL}textures/sky/sky_horizon_1536x1280.webp`;
 const FRAME_INTERVAL_MS = 16; // крок оновлення ~60 Гц (раніше цикл крутився без паузи)
 
 const SkyTest: AnchorNodeImplementation<typeof SkyTestDescriptor> = () => {

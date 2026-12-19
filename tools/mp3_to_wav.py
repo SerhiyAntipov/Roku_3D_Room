@@ -1,7 +1,7 @@
 """Конвертує короткі звуки MP3 з CDN у WAV PCM (Roku SoundEffect грає лише WAV): моно, 22050 Гц, 16 біт, пік нормалізується.
 
 Запуск (потрібен `pip install miniaudio`):
-    python -I -X utf8 tools/mp3_to_wav.py [--src C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/sound] [--rate 22050] [--peak 0.9]
+    python -I -X utf8 tools/mp3_to_wav.py [--src C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/themes/retro/sources/sound] [--out C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/themes/retro/sound/wav] [--rate 22050] [--peak 0.9]
 
 Результат: <src>/wav/<імя>.wav. Тиша на початку (нижче -50 дБ) обрізається, щоб звук стартував без затримки.
 """
@@ -13,14 +13,15 @@ import miniaudio
 import numpy as np
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--src", default="C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/sound")
+ap.add_argument("--src", default="C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/themes/retro/sources/sound")
+ap.add_argument("--out", default=None, help="папка WAV (за замовчуванням ../../sound/wav відносно --src)")
 ap.add_argument("--rate", type=int, default=22050)
 ap.add_argument("--peak", type=float, default=0.9)
 a = ap.parse_args()
 
 src = Path(a.src)
-out_dir = src / "wav"
-out_dir.mkdir(exist_ok=True)
+out_dir = Path(a.out) if a.out else src.parent.parent / "sound" / "wav"
+out_dir.mkdir(parents=True, exist_ok=True)
 total = 0
 for f in sorted(src.glob("*.mp3")):
     d = miniaudio.decode_file(str(f), output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1, sample_rate=a.rate)
