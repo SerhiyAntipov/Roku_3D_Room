@@ -6,7 +6,7 @@ import "./compiled-components/BaseAppScene.xml";
 
 import { enableExceptionTagging, main, registerAnchorNode } from "@roku-sdk/rsg-ts";
 
-import CorridorTest from "./components/corridor-test";
+import AppRoot from "./app/app-root";
 import SkyTest from "./components/sky-test";
 import V2 from "./components/v2";
 
@@ -15,5 +15,5 @@ main(() => {
     console.log("Registering V2");
     registerAnchorNode(V2);
     registerAnchorNode(SkyTest);
-    registerAnchorNode(CorridorTest);
+    registerAnchorNode(AppRoot);
 });

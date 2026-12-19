@@ -5,9 +5,7 @@
 // Межі смуг рівномірні за світовою довжиною (перспективна корекція), на екрані нерівні. Камера на висоті середини кімнати.
 
 import type { DomNode } from "@roku-sdk/interfaces";
-import type { AnchorNodeDescriptor, AnchorNodeImplementation } from "@roku-sdk/rsg-ts";
-import { defineAnchorNode, FieldType } from "@roku-sdk/rsg-ts";
-import { createEffect, createSignal, onCleanup, onMount, Show, setProp, untrack } from "@roku-sdk/solid";
+import { createSignal, onCleanup, onMount, Show, setProp } from "@roku-sdk/solid";
 
 import {
     APP_BUILD,
@@ -70,16 +68,8 @@ import { creep } from "../models/appLoadingModel";
 import { cycleValue, defaultValues, formatValue, moveColumn, moveRow, parseSettings, serializeSettings, type MenuItem, type MenuValues, type SettingValue } from "../map/settings-logic";
 import { SFX, COMMON_SFX, SFX_BASE, SFX_CORE, SFX_HEARD_DIST, SFX_MAX_CHANNELS, SFX_MAX_LEN_S } from "../config/sounds";
 import { AUTO_PICKUP_RANGE, ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
+import type { ScreenHost } from "../app/screen-host";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
-
-const CorridorDescriptor: AnchorNodeDescriptor = {
-    componentName: "CorridorTest",
-    // Як у crazino: клавіші приймає сам фокусований вузол (FocusBoundaryBaseShim), а не onKeyEvent сцени
-    extends: "FocusBoundaryBase" as const,
-    // keyEvent: { key, press } від шима; handledKeys: які клавіші вузол забирає (решта, зокрема back поза меню, йде системі)
-    inputFields: { keyEvent: FieldType.Object() },
-    outputFields: { handledKeys: FieldType.Object() }
-};
 
 const FRAME_INTERVAL_MS = 16;
 const CAM_H = (ROOM_HEIGHT_WORLD * WALL_CELL) / 2; // висота камери над підлогою (середина кімнати)
@@ -106,13 +96,9 @@ const levelUri = (name: string, level: number, k: number): string => {
     return `${THEME_URL}textures/${texDir(name)}/strips/${name}_w${l.w}/${name}_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`;
 };
 
-type Inputs = Parameters<AnchorNodeImplementation<typeof CorridorDescriptor>>[0];
-type Outputs = Parameters<AnchorNodeImplementation<typeof CorridorDescriptor>>[1];
-
-const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; source: string; loading: AppLoading }) => {
+const World = (props: { host: ScreenHost; onExit: () => void; map: CompiledMap; source: string; loading: AppLoading }) => {
     const D = buildMapData(props.map);
     const { MAP, LEVEL, WALLS, START, DOOR_CELLS, FACE_DOOR } = D;
-    const inputs = props.inputs;
     const CELLS: Cell[] = [];
     WALLS.forEach(w => {
         for (let c = 0; c < w.cells; c++) {
@@ -407,6 +393,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
     };
 
     /** Звукові ефекти: вузли SoundEffect по файлах; подія з SFX, звук світу гасне з відстанню від камери. */
+    let running = true; // false після знищення екрана гри: зупиняє кадр, повтор музики й звуків
     const sfxNodes: Record<string, DomNode | undefined> = {};
     const sfxVol: Record<string, number> = {};
     const sfxCounted: Record<string, boolean> = {};
@@ -438,6 +425,9 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
         }
     };
     const playNode = (node: DomNode, vol: number, key: string): void => {
+        if (!running) {
+            return; // екран гри знищено: нових звуків не запускаємо
+        }
         freeChannel(key);
         sfxPlaying[key] = Date.now();
         setProp(node, "volume", Math.round(vol));
@@ -1003,7 +993,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
     let musicNode: DomNode | undefined;
     let musicCounted = false;
     const playMusic = (): void => {
-        if (musicNode !== undefined && musicOn() && gameStarted()) {
+        if (running && musicNode !== undefined && musicOn() && gameStarted()) {
             setProp(musicNode, "volume", musicVol);
             setProp(musicNode, "control", "stop");
             setProp(musicNode, "control", "play");
@@ -1118,6 +1108,10 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
     };
     const menuActivate = (it: MenuItem): void => {
         if (it.type === "action") {
+            if (it.key === "exitGames") {
+                props.onExit(); // вихід до вибору гри: екран гри знищується (app/app-root.tsx)
+                return;
+            }
             if (it.key === "restart") {
                 resetWorld();
             }
@@ -1249,28 +1243,17 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
             }
         }
     };
-    createEffect(() => {
-        const e = inputs.keyEvent as { key?: string; press?: boolean } | undefined;
-        if (!e || e.key === undefined) {
-            return;
-        }
-        const v = `${e.key}:${e.press === true ? "1" : "0"}`;
-        untrack(() => handleKey(v));
-    });
-    // Клавіші, які вузол забирає (системі їх не віддаємо, тож клік не лунає); back віддаємо системі (вихід із застосунку), крім відкритого меню
-    createEffect(() => {
-        // клавіші, які забирає вузол (config/controls.ts: claimedKeys); back віддаємо системі (вихід із застосунку), крім відкритого меню
-        const keys: Record<string, boolean> = {};
-        for (const name of claimedKeys(menuOpen())) {
-            keys[name] = true;
-        }
-        props.outputs.handledKeys(keys);
-    });
+    // Клавіші віддає хост екранів (app/app-root.tsx); забираємо лише ті, що в claimedKeys (config/controls.ts): back віддаємо системі (вихід із застосунку), крім відкритого меню
+    onCleanup(
+        props.host.register({
+            onKey: e => handleKey(`${e.key}:${e.press ? "1" : "0"}`),
+            claimed: () => claimedKeys(menuOpen())
+        })
+    );
 
     // скільки подій готовності чекаємо на екрані завантаження (постери стін, предметів, ворогів, зброї, панелі; звуки; музика)
     const totalLoadCount = (): number =>
         NODES + 2 + ITEM_TYPE_KEYS.length * ITEM_SLOTS_PER_TYPE * (2 * ITEM_STRIPS + 2) + ENEMY_TYPE_KEYS.length * ENEMY_SLOT_COUNT * NF * ENEMY_STRIPS + WEAPONS.length * 10 + 1 + SFX_CORE.length + 1;
-    let running = true;
     let lastFrame = Date.now();
     const t0 = Date.now();
     let secStart = t0;
@@ -2210,6 +2193,18 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
     });
     onCleanup(() => {
         running = false;
+        // Екран гри знищується (вихід до вибору гри): SoundEffect, видалений зі сцени, звучить далі, тож зупиняємо музику й усі звуки явно
+        if (musicNode !== undefined) {
+            setProp(musicNode, "control", "stop");
+        }
+        for (const n of Object.values(sfxNodes)) {
+            if (n !== undefined) {
+                setProp(n, "control", "stop");
+            }
+        }
+        if (voiceNode !== undefined) {
+            setProp(voiceNode, "control", "stop");
+        }
     });
 
     const uiFont = (size: number) => <font uri={STATUS_BAR.font} size={size} />;
@@ -2527,8 +2522,8 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
 
 const MAP_URL = `${THEME_URL}maps/${MAP_NAME}.json?v=${ASSET_VERSION}`;
 
-/** Точка входу: вантажить карту з CDN, при невдачі бере вбудовану, потім показує сцену. */
-const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = (inputs, outputs) => {
+/** Екран гри: вантажить карту з CDN, при невдачі бере вбудовану, потім показує сцену. Клавіші приходять від хоста екранів, вихід у вибір гри через onExit. */
+export const GameScreen = (props: { host: ScreenHost; onExit: () => void }) => {
     const [loaded, setLoaded] = createSignal<{ map: CompiledMap; source: string } | undefined>(undefined);
     // Єдиний екран завантаження з першого кадру: запит карти повзе (creep), далі звітують ресурси й сцена (models/appLoading.ts)
     const loading = createAppLoading();
@@ -2536,6 +2531,7 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = (inputs, o
     onMount(() => {
         const t = Date.now();
         const timer = setInterval(() => loading.report({ map: creep(Date.now() - t) }), 100);
+        onCleanup(() => clearInterval(timer));
         void loadMap(MAP_URL, KNOWN_TEXTURES, url => fetch(url), 8000, KNOWN_ITEMS, KNOWN_ENEMIES).then(r => {
             clearInterval(timer);
             loading.report({ map: 1 });
@@ -2550,10 +2546,9 @@ const Corridor: AnchorNodeImplementation<typeof CorridorDescriptor> = (inputs, o
     });
     return (
         <group>
-            <Show when={loaded()}>{l => <World inputs={inputs} outputs={outputs} map={l().map} source={l().source} loading={loading} />}</Show>
+            <Show when={loaded()}>{l => <World host={props.host} onExit={props.onExit} map={l().map} source={l().source} loading={loading} />}</Show>
             <LoadingScreen visible={loading.visible()} percent={loading.percent()} title={LOADING.title} errorText={loading.error()} prompt={loading.prompt()} />
         </group>
     );
 };
 
-export default defineAnchorNode(CorridorDescriptor, Corridor);

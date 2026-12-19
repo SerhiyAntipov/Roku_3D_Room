@@ -13,6 +13,7 @@ export const MENU_ITEMS: MenuItem[] = [
     // лівий стовпець: GAME
     { key: "resume", label: "RESUME", type: "action" },
     { key: "restart", label: "RESTART", type: "action" },
+    { key: "exitGames", label: "EXIT TO GAMES", type: "action" },
     { key: "weapon", label: "WEAPON", type: "choice", def: "Pistol", choices: ["Pistol", "Knife"], persist: false },
     // лівий стовпець: AUDIO
     { key: "music", label: "SOUND", type: "toggle", def: true },
@@ -31,7 +32,7 @@ export const MENU_ITEMS: MenuItem[] = [
 
 /** Блоки меню: заголовок, стовпець і ключі пунктів (у порядку MENU_ITEMS). */
 export const MENU_BLOCKS: MenuBlock[] = [
-    { title: "GAME", column: 0, keys: ["resume", "restart", "weapon"] },
+    { title: "GAME", column: 0, keys: ["resume", "restart", "exitGames", "weapon"] },
     { title: "AUDIO", column: 0, keys: ["music", "musicVolume", "sfxVolume"] },
     { title: "AIMING", column: 1, keys: ["autoAim", "crosshair"] },
     { title: "DISPLAY", column: 1, keys: ["flashlight", "debugHud"] },

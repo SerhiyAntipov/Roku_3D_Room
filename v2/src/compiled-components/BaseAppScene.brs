@@ -12,12 +12,11 @@ sub init()
     ' Set a simple background color for the scene
     m.top.backgroundColor = "0x000000FF"
 
-    v2 = m.top.findNode("v2")
-    m.v2 = v2
-    if v2 <> invalid
-        print "V2 component found and initialized"
-        v2.setFocus(true) ' Set initial focus to the V2 component
+    appRoot = m.top.findNode("appRoot")
+    if appRoot <> invalid
+        print "AppRoot found and initialized"
+        appRoot.setFocus(true) ' Set initial focus to the root (key shim)
     else
-        print "ERROR: V2 component (id v2) not found; initial focus not set"
+        print "ERROR: AppRoot (id appRoot) not found; initial focus not set"
     end if
 end sub

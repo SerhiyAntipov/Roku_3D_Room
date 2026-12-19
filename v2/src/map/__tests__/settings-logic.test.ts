@@ -95,7 +95,7 @@ describe("навігація: рядки по колу в стовпці, сто
 
     test("стовпці: лівий GAME+AUDIO, правий AIMING+DISPLAY+GAMEPLAY (з безсмертям)", () => {
         expect(MENU_COLUMNS.length).toBe(2);
-        expect(MENU_COLUMNS[0].map(i => MENU_ITEMS[i].key)).toEqual(["resume", "restart", "weapon", "music", "musicVolume", "sfxVolume"]);
+        expect(MENU_COLUMNS[0].map(i => MENU_ITEMS[i].key)).toEqual(["resume", "restart", "exitGames", "weapon", "music", "musicVolume", "sfxVolume"]);
         expect(MENU_COLUMNS[1].map(i => MENU_ITEMS[i].key)).toEqual(["autoAim", "crosshair", "flashlight", "debugHud", "randomEnemies", "immortal"]);
     });
 
