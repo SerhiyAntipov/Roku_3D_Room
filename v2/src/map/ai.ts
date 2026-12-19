@@ -136,7 +136,7 @@ export function friendlyTargetBeyond(sx: number, sz: number, tx: number, tz: num
 
 export const createEnemyState = (x: number, z: number, hp: number): EnemyState => ({ x, z, hp, mode: "idle", t: 0, alerted: false, shots: 0, sfxShots: 0, flank: null, flankAge: 0, cooldown: 0, path: [], pathAge: 99, moving: false, walkT: 0 });
 
-const colOf = (level: CompiledLevel, origin: { x: number }, x: number): number => Math.floor(x - origin.x);
+const colOf = (origin: { x: number }, x: number): number => Math.floor(x - origin.x);
 const rowOf = (level: CompiledLevel, origin: { z: number }, z: number): number => level.rows - 1 - Math.floor(z - origin.z);
 
 /** Пряма видимість між двома точками: перетин сітки (DDA); стіни й зачинені двері (крім комірок кінців) закривають. */
@@ -409,9 +409,9 @@ export function stepEnemy(es: EnemyState, ctx: AiContext, cfg: AiConfig, dt: num
     }
     if (!sees) {
         if (es.pathAge >= cfg.pathEveryS || es.path.length === 0) {
-            const c0 = colOf(ctx.level, ctx.origin, es.x);
+            const c0 = colOf(ctx.origin, es.x);
             const r0 = rowOf(ctx.level, ctx.origin, es.z);
-            const c1 = colOf(ctx.level, ctx.origin, ctx.playerX);
+            const c1 = colOf(ctx.origin, ctx.playerX);
             const r1 = rowOf(ctx.level, ctx.origin, ctx.playerZ);
             if (c0 >= 0 && r0 >= 0 && c0 < ctx.level.cols && r0 < ctx.level.rows) {
                 es.path = findPath(ctx.level, c0, r0, c1, r1);

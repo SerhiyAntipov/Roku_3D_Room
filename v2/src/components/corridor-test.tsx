@@ -38,7 +38,7 @@ import {
     WALL_CELL,
     WALL_TEX_W_PX
 } from "../constants";
-import { ACTION_MESSAGE_MS, AUTO_AIM, AUTO_DOORS, DEATH_CAM, DOOR_ANIM, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
+import { ACTION_MESSAGE_MS, AUTO_AIM, AUTO_DOORS, claimedKeys, DEATH_CAM, DOOR_ANIM, DOUBLE_TAP_BINDINGS, HOLD_BINDINGS, INTERACTION, PLAYER, PRESS_BINDINGS, SHOOT } from "../config/controls";
 import type { HoldAction, PressAction } from "../config/controls";
 import { moveWithCollision } from "../map/collision";
 import { ENV, resolveTint } from "../config/environment";
@@ -61,7 +61,7 @@ import { autoKnifeIfEmpty, cycleWeapon, expireTemp, newWeaponState, pistolBackIf
 import { KNIFE_IDX, PISTOL_IDX, WEAPON_BASE, WEAPON_VIEW, WEAPONS } from "../config/weapons";
 import type { EnemyState } from "../map/ai";
 import { ENEMIES_DISABLED, ENEMY_AI, ENEMY_CORPSE, ENEMY_LOOT, ENEMY_SPAWN, ENEMY_DEATH_FRAMES, ENEMY_DEATH_FRAME_S, ENEMY_PAIN_FRAME, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
-import { CROSSHAIR, MUSIC, STATUS_BAR } from "../config/hud";
+import { MUSIC, STATUS_BAR } from "../config/hud";
 import { getRegistry } from "@roku-sdk/rsg-ts/runtime";
 import { LOADING, MENU_COLUMNS, MENU_GEOMETRY, MENU_HELP, MENU_ITEMS, MENU_LAYOUT, SETTINGS_KEY, SETTINGS_SECTION } from "../config/settings";
 import { LOADING_ART, LoadingScreen } from "./loading-screen";
@@ -207,9 +207,6 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
     // кеш останніх записаних значень вузла (x, y, ширина, висота): однакові значення не пишемо (запис поля ≈ виклик у рендер)
     const NO_VAL = -99999;
     const lastVals: Int32Array[][] = NAMES.map((_, ni) => LEVELS.map((l, L) => new Int32Array(l.n * capOf(ni, L) * 4).fill(NO_VAL)));
-    let eCalls = 0; // діагностика: викликів drawEnemies і записів полів ворогів за секунду
-    let eSets = 0;
-    let inEnemyDraw = false;
     let writes = 0; // записів полів за секунду
     let skips = 0; // пропущених (значення не змінилось)
     const usedNow: number[][] = NAMES.map(() => new Array(NL).fill(0)); // зайнято слотів у цьому кадрі
@@ -803,7 +800,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
     };
 
     // вузли кадрів зброї (по постеру на кадр, видимий один), кеш видимості й позиції
-    const weaponNodes: (DomNode | undefined)[][] = WEAPONS.map(w => new Array(10).fill(undefined) as (DomNode | undefined)[]);
+    const weaponNodes: (DomNode | undefined)[][] = WEAPONS.map(() => new Array(10).fill(undefined) as (DomNode | undefined)[]);
     let weaponKey = -1; // w * 100 + кадр показаного вузла
     let weaponLastX = Number.NaN;
     let weaponLastY = Number.NaN;
@@ -896,7 +893,6 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
         doorCellOpen[id] = !doorCellOpen[id];
         playSfx("door", DOORS[best].x, DOORS[best].z);
         dirty = true;
-        traceFrames = 10;
         console.log(`[v2] action openDoor door=${id} open=${doorCellOpen[id]} dist=${bestDist.toFixed(2)}`);
         say(doorCellOpen[id] ? "Door opened" : "Door closed");
         return true;
@@ -1263,9 +1259,10 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
     });
     // Клавіші, які вузол забирає (системі їх не віддаємо, тож клік не лунає); back віддаємо системі (вихід із застосунку), крім відкритого меню
     createEffect(() => {
-        const keys: Record<string, boolean> = { OK: true, up: true, down: true, left: true, right: true, play: true, fwd: true, rev: true, replay: true, options: true, info: true };
-        if (menuOpen()) {
-            keys.back = true;
+        // клавіші, які забирає вузол (config/controls.ts: claimedKeys); back віддаємо системі (вихід із застосунку), крім відкритого меню
+        const keys: Record<string, boolean> = {};
+        for (const name of claimedKeys(menuOpen())) {
+            keys[name] = true;
         }
         props.outputs.handledKeys(keys);
     });
@@ -1468,18 +1465,15 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
         if (vals[base + 2] !== w) {
             vals[base + 2] = w;
             setProp(node, "width", w);
-            eSets += inEnemyDraw ? 1 : 0;
         }
         if (vals[base + 3] !== h) {
             vals[base + 3] = h;
             setProp(node, "height", h);
-            eSets += inEnemyDraw ? 1 : 0;
         }
         if (vals[base] !== x || vals[base + 1] !== y) {
             vals[base] = x;
             vals[base + 1] = y;
             setProp(node, "translation", [x, y]);
-            eSets += inEnemyDraw ? 1 : 0;
         }
     };
     const drawItems = (nowMs: number, cyv: number, syv: number, camX: number, camZ: number): void => {
@@ -1704,8 +1698,6 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
         enemyUsed.fill(0);
         enemyPick.fill(0);
         enemyDrawn.fill(0);
-        eCalls++;
-        inEnemyDraw = true;
         // слоти дістаються НАЙБЛИЖЧИМ ворогам (spans дає від ближнього до дальнього); далі малюємо від дальнього до ближнього, щоб порядок накладання лишився
         const n = Math.min(spanRes.spriteCount, spriteKeep.length);
         for (let r = 0; r < n; r++) {
@@ -1830,7 +1822,6 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
             }
             enemyUsedPrev[t] = enemyUsed[t];
         }
-        inEnemyDraw = false;
         if (spanRes.spriteCount > ITEMS.length) {
             dirty = true; // вороги анімуються: кадр перемальовується й коли камера стоїть
         }
@@ -1841,7 +1832,6 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
     let maxWork = 0;
     let maxGap = 0;
     let prevStart = 0;
-    let traceFrames = 0;
     const frame = (): void => {
         if (!running || !ready()) {
             return;
@@ -2193,19 +2183,6 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
             setHud(`FPS ${framesThisSec}  NODES ${visibleCount}  LOD ${LEVEL_STRIPS.join("/")}=${lv}  FACES ${spanRes.count}  OVF ${overflow}`);
-            {
-                // діагностика ворогів: id:режим/t/пауза/ходить/фланг/dist (лише живі й активні)
-                const parts: string[] = [];
-                for (let e = 0; e < ENEMIES.length; e++) {
-                    const q = enemyState[e];
-                    if (actorActive[e] === 1 && q.mode !== "dead") {
-                        parts.push(`${e}:${q.mode}/t${q.t.toFixed(2)}/cd${q.cooldown.toFixed(2)}/${q.moving ? "mv" : "st"}/${q.flank ? "fl" : "-"}/d${Math.hypot(q.x - camX, q.z - camZ).toFixed(1)}`);
-                    }
-                }
-                console.log(`[v2] enemies ${parts.join(" ")} eCalls=${eCalls} eSets=${eSets} shown=${enemyFrameShown[0].join(",")}`);
-                eCalls = 0;
-                eSets = 0;
-            }
             console.log(`[v2] sfxBusy=${Object.keys(sfxPlaying).length} fps=${framesThisSec} setMs=${tSet} castMs=${tCast} maxWork=${maxWork} maxGap=${maxGap} writes=${writes} skips=${skips} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
             if (auto && tour !== undefined) {
                 lapFps.push(framesThisSec);
@@ -2224,10 +2201,6 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
         const workMs = Date.now() - now;
         maxWork = Math.max(maxWork, workMs);
         maxGap = Math.max(maxGap, gapMs);
-        if (traceFrames > 0) {
-            traceFrames--;
-            console.log(`[v2] doorTrace work=${workMs}ms gap=${gapMs}ms visibleNodes=${visibleCount} faces=${spanRes.count} idle=${idle}`);
-        }
         setTimeout(frame, FRAME_INTERVAL_MS);
     };
 
@@ -2482,15 +2455,6 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                         }
                     }
                 }}
-            />
-            {/* Експеримент: беззвучний Audio у циклі з pkg:/ (як у crazino грає Audio) — чи глушить він системний клік */}
-            <audio
-                ref={(n: DomNode) => {
-                    setProp(n, "control", "play");
-                }}
-                loop={true}
-                content={<contentNode url="pkg:/sound/silence.wav" streamFormat="wav" />}
-                onState={(st: string) => console.log(`[v2] probeAudio state=${st}`)}
             />
             <soundEffect
                 ref={(n: DomNode) => {

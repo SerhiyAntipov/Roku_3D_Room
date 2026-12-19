@@ -14,7 +14,6 @@ sub init()
 
     v2 = m.top.findNode("v2")
     m.v2 = v2
-    m.keySeq = 0
     if v2 <> invalid
         print "V2 component found and initialized"
         v2.setFocus(true) ' Set initial focus to the V2 component

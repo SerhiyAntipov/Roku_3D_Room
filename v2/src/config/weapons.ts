@@ -1,6 +1,11 @@
 // Зброя гравця від першої особи: кадри (textures/weapons/<id>_<N>.webp, tools/import_weapon_sheet.py), таймлайн атаки, урон, дальність.
 // Перемикання по колу REV/FWD, правила автозаміни на ніж: map/weapon-logic.ts. Порядок у WEAPONS це порядок кола.
 
+import { ENEMY_MIN_DIST } from "./enemies";
+
+/** Запас дальності ножа понад мінімальну відстань до ворога (клітинки): ніж дістає ворога, що стоїть упритул. */
+export const KNIFE_REACH_MARGIN = 0.25;
+
 export interface WeaponDef {
     id: string;
     label: string;
@@ -53,7 +58,7 @@ export const WEAPONS: WeaponDef[] = [
         attack: [[2, 0.09], [3, 0.07], [4, 0.07], [5, 0.09], [6, 0.09], [7, 0.09]],
         hitAtS: 0.16,
         damage: 2,
-        rangeCells: 1.2,
+        rangeCells: ENEMY_MIN_DIST + KNIFE_REACH_MARGIN, // прив'язано до мінімальної відстані до ворога (ENEMY_MIN_DIST = 1.25), інакше ніж не дістає
         sfx: "knife",
         flash: false,
         actionLabel: "Strike"

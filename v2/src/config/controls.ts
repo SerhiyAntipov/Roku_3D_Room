@@ -28,6 +28,15 @@ export const PRESS_BINDINGS: Record<string, PressAction> = {
     play: "toggleCamera" // перемикає ручне керування й авто-демо камери (для замірів)
 };
 
+/** Клавіші меню (відкрити/закрити). */
+export const MENU_KEYS = ["options", "info"];
+
+/**
+ * Клавіші, які застосунок забирає в системи (FocusBoundaryBaseShim: решта йде вгору, `back` поза меню виходить із застосунку).
+ * Складається з прив'язок вище, тож нова прив'язка потрапляє сюди сама (раніше список був окремий, і rewind/fastforward проходили системі).
+ */
+export const claimedKeys = (menuOpen: boolean): string[] => [...Object.keys(HOLD_BINDINGS), ...Object.keys(PRESS_BINDINGS), ...MENU_KEYS, ...(menuOpen ? ["back"] : [])];
+
 /**
  * Подвійне натискання: дві окремі (не автоповтор утримання) клавіші підряд за maxIntervalMs.
  * Перше натискання ще й рухає гравця як звичайно.

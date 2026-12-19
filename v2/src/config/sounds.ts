@@ -42,4 +42,3 @@ export const SFX_HEARD_DIST = 14;
  */
 export const SFX_CORE: string[] = ["pistol", "knife", "pickup", "ammo", "door", "machine-gun", "enemy-pain", "player-pain-1"];
 /** Усі файли, які використовує SFX (для перевірки наявності на CDN). */
-export const SFX_FILES: string[] = Array.from(new Set(Object.values(SFX).flatMap(d => d.files)));

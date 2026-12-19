@@ -69,8 +69,8 @@ describe("розкладка меню у два стовпці", () => {
 
     test("два стовпці з однаковим початком, блоки йдуть зверху вниз без накладань", () => {
         const colOf = (i: number): number => MENU_BLOCKS.findIndex(b => b.keys.includes(MENU_ITEMS[i].key));
-        const left = MENU_LAYOUT.rows.filter((r, i) => MENU_BLOCKS[colOf(i)].column === 0);
-        const right = MENU_LAYOUT.rows.filter((r, i) => MENU_BLOCKS[colOf(i)].column === 1);
+        const left = MENU_LAYOUT.rows.filter((_r, i) => MENU_BLOCKS[colOf(i)].column === 0);
+        const right = MENU_LAYOUT.rows.filter((_r, i) => MENU_BLOCKS[colOf(i)].column === 1);
         expect(new Set(left.map(r => r.x)).size).toBe(1);
         expect(new Set(right.map(r => r.x)).size).toBe(1);
         expect(left[0].x).toBeLessThan(right[0].x);

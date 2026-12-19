@@ -10,7 +10,7 @@ export const ARTS_BASE_URL = "http://192.168.0.100/cdn/v_1_0_1_3D_Room/";
 // export const ARTS_BASE_URL = "https://cdn.slotstv.xyz/games/slots1/v_1_0_1_3D_Room/";
 export const RETRY_FILE_DOWNLOAD_NUM = 3;
 // Версія арт-файлів: додається до URL як ?v=. Roku кешує навіть невдалі відповіді (404) за URL, тому після зміни/додавання файлів на CDN версію треба збільшувати.
-export const ASSET_VERSION = "107";
+export const ASSET_VERSION = "108";
 // Тема гри (папка themes/<id>/ на CDN з усіма артами, звуками, музикою й картами теми) і спільна папка common/ (звуки інтерфейсу).
 export const THEME_ID = "retro";
 export const THEME_URL = `${ARTS_BASE_URL}themes/${THEME_ID}/`;

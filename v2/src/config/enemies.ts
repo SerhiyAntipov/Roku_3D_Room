@@ -1,6 +1,8 @@
 // Вороги: тип у карті (enemies[].type) = ключ тут. Кадри 128x256 (enemies/<тип>/<тип>_<кадр>.webp), смуги 8x16 px
 // (enemies/<тип>/strips/<тип>_<кадр>_w16/<тип>_<кадр>_stripNN.webp). Ворог завжди дивиться на гравця (один вигляд), основа на рядку 248 із 256.
 
+import { PLAYER } from "./controls";
+
 export interface EnemyType {
     label: string;
     /** Розмір спрайта (світові одиниці): ширина полотна 128 px і висота 256 px. */
@@ -18,6 +20,9 @@ export const ENEMY_TYPES: Record<string, EnemyType> = {
 };
 
 export const KNOWN_ENEMIES = Object.keys(ENEMY_TYPES);
+
+/** Найближча відстань між центрами гравця й будь-якого ворога (колізії): найбільший bodyRadius + радіус гравця. Від неї залежить дальність ножа (config/weapons.ts). */
+export const ENEMY_MIN_DIST = Math.max(...Object.values(ENEMY_TYPES).map(t => t.bodyRadius)) + PLAYER.radiusCells;
 
 /** Кадри: індекс кадру = позиція в масиві. idle стоїть, pain влучання, walk0..walk3 цикл ходьби, shoot1..shoot4 одиночний постріл (shoot3 це спалах), початок і кінець серії це idle, death1..death5 падіння, corpse лежить (малюється декаллю на підлозі: арт збоку-зверху, 256x96). */
 export const ENEMY_FRAMES = ["idle", "pain", "walk0", "walk1", "walk2", "walk3", "shoot1", "shoot2", "shoot3", "shoot4", "death1", "death2", "death3", "death4", "death5", "corpse"] as const;
