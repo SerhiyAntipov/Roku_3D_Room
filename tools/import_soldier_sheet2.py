@@ -1,7 +1,7 @@
 """Імпорт фінального спрайт-листа солдата (7x4, 28 кадрів, вид спереду) у кадри двіжка.
 
 Запуск:
-    python -I -X utf8 tools/import_soldier_sheet2.py <лист.png> <папка_textures_на_CDN> [--preview doc/soldier_final_import.png]
+    python -I -X utf8 tools/import_soldier_sheet2.py <лист.png, зазвичай textures/sources/enemies/...> <папка_textures_на_CDN> [--preview doc/soldier_final_import.png]
 
 Мапінг кадрів листа (нумерація з 1, зліва направо, ряд за рядом) у кадри двіжка (рішення 2026-12-19):
     10 -> idle (базова стійка: початок і кінець серії стрільби);  2,3,7,8 -> walk0..walk3 (праворуч, ліворуч, праворуч, ліворуч);
@@ -14,7 +14,7 @@
  2. Вирівнює колір кадру 15 (спалах) під сусідні (16, 12, 11): тканина й чоботи окремо, спалах не чіпає.
  3. Масштаб 1:1 (стоячі постаті ~230 px). Підошви на рядку 248 полотна: для рядів 1-3 спільна лінія ряду (медіана), щоб підскок у бігу лишився; для падіння окремо по кадру.
     По горизонталі: за сіткою листа (вісь колонки на полотні в x = 55; для падіння 256x256 те саме відносно центра), лежачі кадри 22-25 за центром габаритів.
- 4. Нарізає кожен кадр на 4 смуги (32 px для полотна 128, 64 px для 256) у enemies/strips/ (ENEMY_STRIPS у config/enemies.ts).
+ 4. Нарізає кожен кадр на 4 смуги (32 px для полотна 128, 64 px для 256) у enemies/soldier/strips/ (ENEMY_STRIPS у config/enemies.ts).
 """
 import argparse
 import os
@@ -181,7 +181,7 @@ for f, name in MAP.items():
     canvas.alpha_composite(im, (x, y))
     frames[name] = canvas
 
-enemies_dir = os.path.join(a.textures_dir, "enemies")
+enemies_dir = os.path.join(a.textures_dir, "enemies", "soldier")
 # прибрати старі кадри, яких більше немає в наборі
 for old in os.listdir(enemies_dir):
     if old.startswith("soldier_") and old.endswith(".webp"):

@@ -1,3 +1,5 @@
+> Актуальні шляхи (з 2026-12-19): `textures/walls/strips/<імʼя>_w<ширина>/` і `textures/doors/strips/...` (у таблицях нижче скорочено `strips/`).
+
 # Модель роботи з нарізкою (смугами)
 
 Станом на 2026-12-17, v2 (TypeScript, RSG 2.0 SDK), сцена `CorridorTest`. Код: `v2/src/components/corridor-test.tsx`, карта `v2/src/room/corridor.ts`, константи `v2/src/constants.ts`.

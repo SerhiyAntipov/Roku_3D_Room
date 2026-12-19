@@ -2,9 +2,9 @@
 тож екран з'являється цілим. Приклад організації: crazino-typescript/src/models/gameLoading.
 
 Запуск:
-    python -I -X utf8 tools/import_ui_art.py <папка_textures_на_CDN з вихідниками> [--out v2/pkg/arts/loading]
+    python -I -X utf8 tools/import_ui_art.py <папка_textures_на_CDN> [--out v2/pkg/arts/loading]
 
-Вхід (у тій самій теці textures):
+Вхід (у textures/sources/):
   image_6a283aac.png: верхні 1280x720 це повноекранна рамка-тло (frame_bg.webp)
   loading.png: три шматки на прозорому фоні: темна панель для назви (y 0..40), металева рамка смуги з прозорим вікном (y 70..129),
                синя смугаста заливка смуги прогресу (y 164..197)
@@ -26,11 +26,11 @@ a = ap.parse_args()
 out = os.path.abspath(a.out)
 os.makedirs(out, exist_ok=True)
 
-sheet = Image.open(os.path.join(a.textures_dir, "image_6a283aac.png")).convert("RGBA")
+sheet = Image.open(os.path.join(a.textures_dir, "sources", "image_6a283aac.png")).convert("RGBA")
 bg = sheet.crop((0, 0, 1280, 720))
 bg.save(os.path.join(out, "frame_bg.webp"), quality=90, method=6)
 
-ld = Image.open(os.path.join(a.textures_dir, "loading.png")).convert("RGBA")
+ld = Image.open(os.path.join(a.textures_dir, "sources", "loading.png")).convert("RGBA")
 arr = np.asarray(ld)[:, :, 3] > 20
 rows = arr.any(axis=1)
 segs, s = [], None

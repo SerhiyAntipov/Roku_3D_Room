@@ -96,12 +96,13 @@ interface Cell {
     isDoor: boolean;
 }
 const VIS_MAX_DIST = 60; // найдальша видима відстань, комірки
+const texDir = (name: string): string => (name.startsWith("door") ? "doors" : "walls"); // папки textures/walls і textures/doors
 const levelUri = (name: string, level: number, k: number): string => {
     const l = LEVELS[level];
     if (l.n === 1) {
-        return `${ARTS_BASE_URL}textures/${name}.webp?v=${ASSET_VERSION}`;
+        return `${ARTS_BASE_URL}textures/${texDir(name)}/${name}.webp?v=${ASSET_VERSION}`;
     }
-    return `${ARTS_BASE_URL}textures/strips/${name}_w${l.w}/${name}_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`;
+    return `${ARTS_BASE_URL}textures/${texDir(name)}/strips/${name}_w${l.w}/${name}_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`;
 };
 
 type Inputs = Parameters<AnchorNodeImplementation<typeof CorridorDescriptor>>[0];
@@ -2353,7 +2354,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
                                     visible={false}
                                     width={ENEMY_FRAME_INFO[f].canvasW / ENEMY_STRIPS}
                                     height={ENEMY_FRAME_INFO[f].canvasH}
-                                    uri={`${ARTS_BASE_URL}textures/enemies/strips/${type}_${fname}_w${ENEMY_FRAME_INFO[f].canvasW / ENEMY_STRIPS}/${type}_${fname}_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
+                                    uri={`${ARTS_BASE_URL}textures/enemies/${type}/strips/${type}_${fname}_w${ENEMY_FRAME_INFO[f].canvasW / ENEMY_STRIPS}/${type}_${fname}_strip${String(k).padStart(2, "0")}.webp?v=${ASSET_VERSION}`}
                                     onLoadStatus={trackLoad}
                                 />
                             ))

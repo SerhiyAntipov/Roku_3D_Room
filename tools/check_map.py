@@ -4,8 +4,8 @@
     python -I -X utf8 tools/check_map.py <карта.json> [--cdn C:/xampp/htdocs/cdn/v_1_0_1_3D_Room]
 
 Для кожної текстури карти (wall/door у легенді) перевіряє цілу текстуру й набори смуг за LEVEL_STRIPS і розмірами
-з v2/src/constants.ts (WALL_TEX_W_PX x WALL_TEX_H_PX, DOOR_TEX_SIZES): textures/<імя>.webp і
-textures/strips/<імя>_w<ширина>/<імя>_strip<NN>.webp. Код виходу 1, якщо чогось бракує.
+з v2/src/constants.ts (WALL_TEX_W_PX x WALL_TEX_H_PX, DOOR_TEX_SIZES): textures/walls|doors/<імя>.webp і
+textures/walls|doors/strips/<імя>_w<ширина>/<імя>_strip<NN>.webp. Код виходу 1, якщо чогось бракує.
 """
 import argparse
 import json
@@ -30,7 +30,7 @@ W, H = num("WALL_TEX_W_PX"), num("WALL_TEX_H_PX")
 strips = [int(x) for x in re.search(r"LEVEL_STRIPS[^=]*=\s*\[([^\]]*)\]", src).group(1).split(",")]
 door_sizes = re.findall(r'"(\d+x\d+)"', re.search(r"DOOR_TEX_SIZES[^=]*=\s*\[([^\]]*)\]", src).group(1))
 size = f"{W}x{H}"
-frame = "_frame" if re.search(r"TEX_FRAME_TEST\s*=\s*true", src) else ""  # тестові копії з червоною рамкою
+frame = ""
 
 m = json.loads(Path(a.map).read_text(encoding="utf8"))
 used = set()
@@ -56,11 +56,12 @@ used = used & KNOWN
 total = 0
 for kind in sorted(used):
     name = tex_name(kind)
+    folder = "doors" if name.startswith("door") else "walls"
     for n in strips:
         if n == 1:
-            files = [cdn / "textures" / f"{name}.webp"]
+            files = [cdn / "textures" / folder / f"{name}.webp"]
         else:
-            d = cdn / "textures" / "strips" / f"{name}_w{W // n}"
+            d = cdn / "textures" / folder / "strips" / f"{name}_w{W // n}"
             files = [d / f"{name}_strip{k:02d}.webp" for k in range(n)]
         for f in files:
             total += 1

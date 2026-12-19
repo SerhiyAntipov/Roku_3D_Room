@@ -3,7 +3,7 @@
 Запуск:
     python -I -X utf8 tools/fix_item_edges.py <папка_textures_на_CDN>/items [--solid 250] [--iters 4]
 
-Для кожного <тип>_128.webp: оригінал копіюється в items/original/ (якщо ще нема), далі колір усіх пікселів із альфою < solid
+Для кожного <тип>_128.webp: оригінал копіюється в ../sources/items_original/ (поряд з items, якщо ще нема), далі колір усіх пікселів із альфою < solid
 замінюється кольором найближчих непрозорих пікселів (edge bleed, ітеративне розширення), альфа не змінюється. Потім смуги 4x32 px
 у items/strips/<тип>_128_w32/. Після зміни файлів на CDN збільшити ASSET_VERSION.
 """
@@ -20,7 +20,7 @@ ap.add_argument("--solid", type=int, default=250)
 ap.add_argument("--iters", type=int, default=4)
 a = ap.parse_args()
 
-orig_dir = os.path.join(a.items_dir, "original")
+orig_dir = os.path.join(os.path.dirname(os.path.abspath(a.items_dir)), "sources", "items_original")
 os.makedirs(orig_dir, exist_ok=True)
 STRIPS = 4
 for f in sorted(os.listdir(a.items_dir)):

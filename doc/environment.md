@@ -84,8 +84,8 @@
 Нова прив'язка: додати рядок у `HOLD_BINDINGS`, `PRESS_BINDINGS` або `DOUBLE_TAP_BINDINGS` у `controls.ts`; BrightScript-сцена передає всі клавіші без змін.
 
 ## Модуль карт: де що лежить і як тестувати
-- Код: `v2/src/map/` (`types.ts`, `compile.ts`, тести `__tests__/compile.test.ts`), вбудована карта `v2/src/map/data/corridor1.json`.
+- Код: `v2/src/map/` (`types.ts`, `compile.ts`, тести `__tests__/compile.test.ts`), вбудована карта `v2/src/map/__tests__/fixtures/corridor1.json` (лише тестова фікстура, на CDN її немає, див. `textures-cleanup.md`).
 - Тести (Node, без пристрою): `cd v2 && pnpm exec jest src/map`.
-- Копія карти для CDN: `C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/maps/corridor1.json` (поки застосунок читає вбудовану).
+- Карта на CDN: `maps/bunker1.json` (`corridor1.json` з CDN видалено 2026-12-19).
 - Для імпорту JSON у TypeScript у `v2/tsconfig.json` увімкнено `resolveJsonModule` і додано `src/**/*.json` до `include`.
 - Дизайн і порядок робіт: `map-module-design.md`.

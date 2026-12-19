@@ -1,5 +1,5 @@
 /// <reference types="jest" />
-import corridor1 from "../data/corridor1.json";
+import corridor1 from "./fixtures/corridor1.json";
 import { cellAt, compileMap, isWalkableAt } from "../compile";
 import type { CompiledLevel, MapJson } from "../types";
 

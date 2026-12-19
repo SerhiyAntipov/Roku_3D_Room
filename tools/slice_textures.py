@@ -19,8 +19,8 @@
 - Прозорість (RGBA) зберігається.
 
 Приклад:
-    python -I -X utf8 tools/slice_textures.py C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/textures/wall_test_64.webp 4 \
-        C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/textures/strips/wall_test_64
+    python -I -X utf8 tools/slice_textures.py C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/textures/walls/wall_brick_128x256.webp 8 \
+        C:/xampp/htdocs/cdn/v_1_0_1_3D_Room/textures/walls/strips/wall_brick_128x256_w8
 """
 import argparse
 import json

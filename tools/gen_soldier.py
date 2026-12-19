@@ -4,7 +4,7 @@
     python -I -X utf8 tools/gen_soldier.py <папка_textures_на_CDN> [--preview doc/enemy_preview.png]
 
 Кадри: idle, walk1, walk2, aim, shoot, pain, death1, death2, death3 (death*: 256x256 на ширшому полотні того самого масштабу, решта 128x256) і corpse (128x128, ВИГЛЯД ЗГОРИ: двіжок малює його декаллю на підлозі з перспективою). Фронтальний вигляд, світло зверху-зліва, ступні на рядку 248.
-Результат: <папка>/enemies/soldier_<кадр>.webp (lossless) і смуги 8x16 px у enemies/strips/soldier_<кадр>_w16/soldier_<кадр>_stripNN.webp.
+Результат: <папка>/enemies/soldier/soldier_<кадр>.webp (lossless) і смуги 8x16 px у enemies/soldier/strips/soldier_<кадр>_w16/soldier_<кадр>_stripNN.webp.
 Справжній арт підставляється під тими самими іменами (ТЗ: doc/enemy-art-brief.md).
 """
 import argparse
@@ -228,7 +228,7 @@ def corpse_top():
 
 frames["corpse"] = corpse_top()
 
-out = os.path.join(a.textures_dir, "enemies")
+out = os.path.join(a.textures_dir, "enemies", "soldier")
 os.makedirs(out, exist_ok=True)
 STRIPS = 8
 for name, im in frames.items():

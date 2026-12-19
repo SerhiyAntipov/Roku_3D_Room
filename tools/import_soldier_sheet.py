@@ -1,7 +1,7 @@
 """Імпорт спрайт-листа солдата (10 кадрів ходьби, 5 колонок x 2 ряди) у кадри двіжка.
 
 Запуск:
-    python -I -X utf8 tools/import_soldier_sheet.py <лист.png> <папка_textures_на_CDN> [--preview doc/soldier_sheet_import.png]
+    python -I -X utf8 tools/import_soldier_sheet.py <лист.png, зазвичай textures/sources/enemies/...> <папка_textures_на_CDN> [--preview doc/soldier_sheet_import.png]
 
 Що робить:
  1. Знаходить 10 постатей (зв'язні групи непрозорих пікселів), прибирає сміття на фоні (майже прозорі пікселі далі 2 px від постаті).
@@ -9,7 +9,7 @@
  3. Пише walk0..walk9. Відсутні кадри виводить із самого арту (тимчасово, до арту дизайнера): idle = walk0, aim = idle,
     shoot = idle + спалах біля дула, pain = idle нахилений і підсвічений, death1..3 = idle, нахилений довкола ступень (полотно 256x256 того самого
     масштабу). corpse = лежачий кадр death3, вписаний у декаль 128x128 (з боку; справжній вигляд згори замінить дизайнер).
- 4. Нарізає кожен кадр на 8 смуг (16 px для 128 px полотна, 32 px для 256 px) у enemies/strips/.
+ 4. Нарізає кожен кадр на 8 смуг (16 px для 128 px полотна, 32 px для 256 px) у enemies/soldier/strips/.
 """
 import argparse
 import math
@@ -161,7 +161,7 @@ if a.derive:
     frames["death2"] = fall(idle, 62, 0.95)
     frames["death3"] = fall(idle, 84, 0.8)
 
-    enemies_dir = os.path.join(a.textures_dir, "enemies")
+    enemies_dir = os.path.join(a.textures_dir, "enemies", "soldier")
     # труп: лежачий кадр (death3) обрізаний і вписаний у декаль 128x128 (ширина 1.5, глибина 1.0 клітинки): товщина тіла ≈0.4 клітинки
     d3 = frames["death3"]
     bb = d3.getchannel("A").getbbox()
@@ -184,7 +184,7 @@ if a.corpse_from:
     frames["corpse"] = corpse
     print(f"corpse: тіло {body.width}x{body.height} px")
 
-enemies_dir = os.path.join(a.textures_dir, "enemies")
+enemies_dir = os.path.join(a.textures_dir, "enemies", "soldier")
 STRIPS = 8
 for name, im in frames.items():
     im.save(os.path.join(enemies_dir, f"soldier_{name}.webp"), lossless=True)

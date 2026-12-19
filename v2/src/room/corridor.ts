@@ -6,7 +6,7 @@ import { compileMap } from "../map/compile";
 import { KNOWN_ENEMIES } from "../config/enemies";
 import { KNOWN_ITEMS } from "../config/items";
 import type { CompiledLevel, CompiledMap, MapJson } from "../map/types";
-import { DOOR_TEX_SIZES, TEX_FRAME_TEST, WALL_TEX_H_PX, WALL_TEX_W_PX } from "../constants";
+import { DOOR_TEX_SIZES, WALL_TEX_H_PX, WALL_TEX_W_PX } from "../constants";
 
 export type TexKind = "brick" | "door" | "stone" | "wood";
 
@@ -109,17 +109,12 @@ export function texName(kind: TexKind): string {
     const W = WALL_TEX_W_PX;
     const H = WALL_TEX_H_PX;
     const size = `${W}x${H}`;
-    if (W === 64 && H === 64) {
-        // старий формат імен для висоти кімнати 1 (дверей цього розміру немає)
-        return "wall_brick_64";
-    }
-    const f = TEX_FRAME_TEST ? "_frame" : ""; // тестові копії з червоною рамкою
     if (kind === "door") {
         // текстура дверей є лише для перелічених розмірів, інакше цегла
-        return DOOR_TEX_SIZES.includes(size) ? `door${f}_${size}` : `wall_brick${f}_${size}`;
+        return DOOR_TEX_SIZES.includes(size) ? `door_${size}` : `wall_brick_${size}`;
     }
     if (kind === "brick") {
-        return `wall_brick${f}_${size}`;
+        return `wall_brick_${size}`;
     }
-    return `wall_${kind}${f}_${size}`;
+    return `wall_${kind}_${size}`;
 }

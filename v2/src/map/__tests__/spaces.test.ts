@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 import bunker1 from "../data/bunker1.json";
-import corridor1 from "../data/corridor1.json";
+import corridor1 from "./fixtures/corridor1.json";
 import { compileMap } from "../compile";
 import { buildSpaces, spaceAt } from "../spaces";
 import { buildFaceGeom } from "../spans";
