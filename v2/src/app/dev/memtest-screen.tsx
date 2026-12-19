@@ -71,6 +71,14 @@ export const MemTestScreen = (props: { host: ScreenHost; onExit: () => void }) =
         setInfo(`memtest step ${step} done`);
         console.log(`[memtest] step ${step}`);
     };
+    // Формати: чи дає 8-бітне сіре PNG або PNG із палітрою менше пам'яті, ніж RGB (замір r2d2_bitmaps: bpp і size)
+    const addFormats = (): void => {
+        const mk = (id: string, file: string): Group => ({ id, uris: Array.from({ length: 4 }, (_, i) => `${THEME_URL}textures/hud/${file}?mt=${id}${i}&v=${ASSET_VERSION}`), visible: true, uriOn: true });
+        add(mk("G", "memtest_gray_1280x142.png"));
+        add(mk("Q", "memtest_pal_1280x142.png"));
+        add(mk("W", "memtest_rgb_1280x142.png"));
+        console.log("[memtest] formats G(gray8) Q(palette) W(rgb) added");
+    };
     const showHidden = (): void => {
         t0.Hshow = Date.now();
         ready.Hshow = 0;
@@ -90,9 +98,11 @@ export const MemTestScreen = (props: { host: ScreenHost; onExit: () => void }) =
                     showHidden();
                 } else if (e.key === "left") {
                     props.onExit();
+                } else if (e.key === "right") {
+                    addFormats();
                 }
             },
-            claimed: () => ["OK", "options", "info", "left"]
+            claimed: () => ["OK", "options", "info", "left", "right"]
         })
     );
 

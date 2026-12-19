@@ -68,6 +68,7 @@ import { creep } from "../models/appLoadingModel";
 import { cycleValue, defaultValues, formatValue, moveColumn, moveRow, parseSettings, serializeSettings, type MenuItem, type MenuValues, type SettingValue } from "../map/settings-logic";
 import { SFX, COMMON_SFX, SFX_BASE, SFX_CORE, SFX_HEARD_DIST, SFX_MAX_CHANNELS, SFX_MAX_LEN_S } from "../config/sounds";
 import { AUTO_PICKUP_RANGE, ITEM_MAX_DIST, ITEM_SHADOW, ITEM_SLOTS_PER_TYPE, ITEM_STRIPS, ITEM_TYPES, KNOWN_ITEMS } from "../config/items";
+import { artBudget } from "../app/art-budget";
 import type { ScreenHost } from "../app/screen-host";
 import { buildMapData, EMBEDDED_MAP, KNOWN_TEXTURES, texName } from "../room/corridor";
 
@@ -377,6 +378,9 @@ const World = (props: { host: ScreenHost; onExit: () => void; map: CompiledMap; 
     const trackLoad = (st: string): void => {
         if (st === "ready" || st === "failed") {
             loadedN++;
+        }
+        if (st === "failed") {
+            artBudget.noteFailed(); // посилані текстури заповнили стелю пам'яті або файл недоступний (src/app/art-budget.ts)
         }
     };
     let score = 0;
@@ -2166,7 +2170,7 @@ const World = (props: { host: ScreenHost; onExit: () => void; map: CompiledMap; 
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
             setHud(`FPS ${framesThisSec}  NODES ${visibleCount}  LOD ${LEVEL_STRIPS.join("/")}=${lv}  FACES ${spanRes.count}  OVF ${overflow}`);
-            console.log(`[v2] sfxBusy=${Object.keys(sfxPlaying).length} fps=${framesThisSec} setMs=${tSet} castMs=${tCast} maxWork=${maxWork} maxGap=${maxGap} writes=${writes} skips=${skips} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
+            console.log(`[v2] sfxBusy=${Object.keys(sfxPlaying).length} fps=${framesThisSec} setMs=${tSet} castMs=${tCast} maxWork=${maxWork} maxGap=${maxGap} writes=${writes} skips=${skips} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}${artBudget.failedCount() > 0 ? ` artFailed=${artBudget.failedCount()}` : ""}`);
             if (auto && tour !== undefined) {
                 lapFps.push(framesThisSec);
                 lapNodes.push(visibleCount);
