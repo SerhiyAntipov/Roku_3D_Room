@@ -3,7 +3,7 @@
 // Стани: "idle" (стоїть, нічого не бачив), "chase" (йде), "attack" (серія пострілів), "pain" (кадр болю після влучання),
 // "dead" (анімація падіння за t, далі лежить).
 
-import { moveWithCollision } from "./collision";
+import { isClosedDoor, isSolidCell, moveWithCollision } from "./collision";
 import type { CompiledLevel } from "./types";
 
 export interface AiConfig {
@@ -31,6 +31,19 @@ export interface AiConfig {
     painS: number;
     /** Звук пострілу стартує раніше за постріл на цей час, с (затримка запуску звуку на пристрої); немає = без випередження. */
     shotSoundLeadS?: number;
+    /** Півширина лінії вогню, клітинки: свій ворог ближче цієї відстані до відрізка стрілець-гравець (між ними) блокує стрілянину (постріл влучив би йому в спину). */
+    lineHalfWidth?: number;
+    /** Радіус кола союзника як перешкоди для руху, клітинки (разом із radius: мінімальна відстань між центрами). */
+    allyBlockR?: number;
+    /** Кути від лінії «гравець-я» (градуси), під якими ворог шукає флангову позицію, коли лінію вогню закрито своїм. */
+    flankAnglesDeg?: number[];
+    /** Мінімальна кутова різниця (градуси) між фланговою точкою й іншими ворогами навколо гравця. */
+    flankSeparationDeg?: number;
+    /** Дружній вогонь: імовірність, що промах влучить у ворога ЗА гравцем (у лоб), і шкода. Для союзника між стрільцем і гравцем вогонь не ведеться. */
+    friendlyChance?: number;
+    friendlyDamage?: number;
+    /** Як далеко за гравцем промах ще може зачепити союзника, клітинки. */
+    friendlyBeyond?: number;
 }
 
 export type EnemyMode = "idle" | "chase" | "attack" | "pain" | "dead";
@@ -48,6 +61,9 @@ export interface EnemyState {
     shots: number;
     /** Для скількох пострілів серії вже програно звук (він стартує раніше за постріл на shotSoundLeadS). */
     sfxShots: number;
+    /** Флангова точка, куди ворог біжить, коли лінію вогню закрито своїм; вік точки, с. */
+    flank: { x: number; z: number } | null;
+    flankAge: number;
     cooldown: number;
     path: number[]; // комірки шляху (індекс row * cols + col), від найближчої
     pathAge: number;
@@ -69,9 +85,56 @@ export interface AiContext {
     playerBlockR?: number;
     /** Ворог вистрілив і влучив у гравця. */
     onPlayerHit: (damage: number) => void;
+    /** Інші живі ворогі (без самого): лінія вогню, колізії, розхід на фланги. */
+    allies?: AllyRef[];
+    /** Дружній вогонь: промах зачепив союзника id. */
+    onAllyHit?: (id: number, damage: number) => void;
 }
 
-export const createEnemyState = (x: number, z: number, hp: number): EnemyState => ({ x, z, hp, mode: "idle", t: 0, alerted: false, shots: 0, sfxShots: 0, cooldown: 0, path: [], pathAge: 99, moving: false, walkT: 0 });
+export interface AllyRef {
+    id: number;
+    x: number;
+    z: number;
+}
+
+/** Відстань від точки до відрізка (a, b) і параметр проєкції t (0 = a, 1 = b, поза 0..1 = за кінцями). */
+export function segmentInfo(ax: number, az: number, bx: number, bz: number, px: number, pz: number): { d: number; t: number } {
+    const ex = bx - ax;
+    const ez = bz - az;
+    const len2 = ex * ex + ez * ez;
+    const t = len2 < 1e-9 ? 0 : ((px - ax) * ex + (pz - az) * ez) / len2;
+    const tc = Math.min(1, Math.max(0, t));
+    return { d: Math.hypot(px - (ax + ex * tc), pz - (az + ez * tc)), t };
+}
+
+/** Лінія вогню від стрільця до гравця закрита своїм: союзник між ними (не на самих кінцях) ближче half до відрізка. */
+export function fireLineBlocked(sx: number, sz: number, tx: number, tz: number, allies: readonly AllyRef[], half: number): boolean {
+    for (const a of allies) {
+        const { d, t } = segmentInfo(sx, sz, tx, tz, a.x, a.z);
+        if (t > 0.05 && t < 0.98 && d < half) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** Союзник ЗА гравцем на продовженні лінії вогню (промах влучить йому в лоб): найближчий у межах half і beyond клітинок за гравцем; -1 якщо немає. */
+export function friendlyTargetBeyond(sx: number, sz: number, tx: number, tz: number, allies: readonly AllyRef[], half: number, beyond: number): number {
+    const len = Math.hypot(tx - sx, tz - sz);
+    let best = -1;
+    let bestT = Infinity;
+    for (const a of allies) {
+        const { d, t } = segmentInfo(sx, sz, sx + (tx - sx) * (1 + beyond / Math.max(len, 1e-6)), sz + (tz - sz) * (1 + beyond / Math.max(len, 1e-6)), a.x, a.z);
+        const along = t * (len + beyond); // відстань від стрільця вздовж променя
+        if (along > len + 0.3 && d < half && t < bestT) {
+            best = a.id;
+            bestT = t;
+        }
+    }
+    return best;
+}
+
+export const createEnemyState = (x: number, z: number, hp: number): EnemyState => ({ x, z, hp, mode: "idle", t: 0, alerted: false, shots: 0, sfxShots: 0, flank: null, flankAge: 0, cooldown: 0, path: [], pathAge: 99, moving: false, walkT: 0 });
 
 const colOf = (level: CompiledLevel, origin: { x: number }, x: number): number => Math.floor(x - origin.x);
 const rowOf = (level: CompiledLevel, origin: { z: number }, z: number): number => level.rows - 1 - Math.floor(z - origin.z);
@@ -168,6 +231,7 @@ export function hurtEnemy(es: EnemyState, damage: number): boolean {
     es.alerted = true;
     es.shots = 0;
     es.sfxShots = 0;
+    es.flank = null;
     es.path = [];
     es.t = 0;
     es.mode = es.hp <= 0 ? "dead" : "pain";
@@ -182,7 +246,78 @@ const setMode = (es: EnemyState, m: EnemyMode): void => {
     es.t = 0;
     es.shots = 0;
     es.sfxShots = 0;
+    es.flank = null;
 };
+
+const DEG = Math.PI / 180;
+const FLANK_ANGLES_DEG = [40, -40, 70, -70, 100, -100];
+
+/** Суцільна точка (стіна, зачинені двері, поза картою). */
+const solidAt = (ctx: AiContext, x: number, z: number): boolean => {
+    const col = Math.floor(x - ctx.origin.x);
+    const row = ctx.level.rows - 1 - Math.floor(z - ctx.origin.z);
+    return isSolidCell(ctx.level, col, row) || isClosedDoor(ctx.level, col, row, ctx.isDoorOpen);
+};
+
+/**
+ * Флангова позиція для ворога, чию лінію вогню закрито своїм: точка на дузі навколо гравця (радіус як зараз, але в межах дальності атаки),
+ * зі свободною клітинкою, видимістю гравця, вільною лінією вогню й кутом, відмінним від інших ворогів. Найближча за кутом і відстанню; null, якщо нема (вузький коридор: чекає).
+ */
+export function pickFlankPoint(es: EnemyState, ctx: AiContext, cfg: AiConfig): { x: number; z: number } | null {
+    const px = ctx.playerX;
+    const pz = ctx.playerZ;
+    const allies = ctx.allies ?? [];
+    const half = cfg.lineHalfWidth ?? 0.4;
+    const sep = (cfg.flankSeparationDeg ?? 20) * DEG;
+    const base = Math.atan2(es.z - pz, es.x - px);
+    const rad = Math.min(Math.max(Math.hypot(es.x - px, es.z - pz), 1.6), Math.max(1.6, cfg.attackRange - 0.2));
+    let best: { x: number; z: number } | null = null;
+    let bestCost = Infinity;
+    for (const aDeg of cfg.flankAnglesDeg ?? FLANK_ANGLES_DEG) {
+        const ang = base + aDeg * DEG;
+        const x = px + Math.cos(ang) * rad;
+        const z = pz + Math.sin(ang) * rad;
+        if (solidAt(ctx, x, z)) {
+            continue;
+        }
+        let ok = true;
+        for (const a of allies) {
+            const aAng = Math.atan2(a.z - pz, a.x - px);
+            let diff = Math.abs(ang - aAng) % (2 * Math.PI);
+            diff = Math.min(diff, 2 * Math.PI - diff);
+            if (Math.hypot(a.x - x, a.z - z) < 1.0 || (Math.hypot(a.x - px, a.z - pz) < cfg.attackRange + 1.5 && diff < sep)) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok || fireLineBlocked(x, z, px, pz, allies, half)) {
+            continue;
+        }
+        if (!lineOfSight(ctx.level, ctx.origin, x, z, px, pz, ctx.isDoorOpen) || !lineOfSight(ctx.level, ctx.origin, es.x, es.z, x, z, ctx.isDoorOpen)) {
+            continue;
+        }
+        const cost = Math.abs(aDeg) + 8 * Math.hypot(x - es.x, z - es.z);
+        if (cost < bestCost) {
+            bestCost = cost;
+            best = { x, z };
+        }
+    }
+    return best;
+}
+
+/** Кола-перешкоди для руху ворога: гравець і союзники (ворогі не заходять один в одного). */
+function obstacleCircles(ctx: AiContext, cfg: AiConfig): { x: number; z: number; r: number }[] | undefined {
+    const out: { x: number; z: number; r: number }[] = [];
+    if (ctx.playerBlockR !== undefined) {
+        out.push({ x: ctx.playerX, z: ctx.playerZ, r: ctx.playerBlockR });
+    }
+    if (ctx.allies !== undefined && cfg.allyBlockR !== undefined) {
+        for (const a of ctx.allies) {
+            out.push({ x: a.x, z: a.z, r: cfg.allyBlockR });
+        }
+    }
+    return out.length > 0 ? out : undefined;
+}
 
 /** Один крок ШІ ворога (dt, с). Рух: колізії з картою, двері з isDoorOpen. */
 export function stepEnemy(es: EnemyState, ctx: AiContext, cfg: AiConfig, dt: number): void {
@@ -217,8 +352,18 @@ export function stepEnemy(es: EnemyState, ctx: AiContext, cfg: AiConfig, dt: num
         for (let i = es.shots; i < cfg.shotTimesS.length; i++) {
             if (es.t >= cfg.shotTimesS[i]) {
                 es.shots = i + 1;
-                if (sees && ctx.rand() < hitChance(cfg, dist)) {
-                    ctx.onPlayerHit(cfg.damage);
+                // свій на лінії вогню: постріл піде йому в спину, тож по гравцю не влучаємо (анімація йде як є)
+                const clear = !ctx.allies || !fireLineBlocked(es.x, es.z, ctx.playerX, ctx.playerZ, ctx.allies, cfg.lineHalfWidth ?? 0.4);
+                if (sees && clear) {
+                    if (ctx.rand() < hitChance(cfg, dist)) {
+                        ctx.onPlayerHit(cfg.damage);
+                    } else if (ctx.allies && ctx.onAllyHit && ctx.rand() < (cfg.friendlyChance ?? 0)) {
+                        // промах летить далі за гравця: може зачепити ворога, що стоїть там обличчям до нас
+                        const id = friendlyTargetBeyond(es.x, es.z, ctx.playerX, ctx.playerZ, ctx.allies, cfg.lineHalfWidth ?? 0.4, cfg.friendlyBeyond ?? 8);
+                        if (id >= 0) {
+                            ctx.onAllyHit(id, cfg.friendlyDamage ?? 1);
+                        }
+                    }
                 }
             }
         }
@@ -232,15 +377,36 @@ export function stepEnemy(es: EnemyState, ctx: AiContext, cfg: AiConfig, dt: num
     if (es.t < 0) {
         return;
     }
-    if (sees && dist <= cfg.attackRange && es.cooldown <= 0) {
-        setMode(es, "attack");
-        return;
-    }
-    if (sees && dist <= cfg.attackRange) {
+    const inRange = sees && dist <= cfg.attackRange;
+    const blocked = inRange && ctx.allies !== undefined && ctx.allies.length > 0 && fireLineBlocked(es.x, es.z, ctx.playerX, ctx.playerZ, ctx.allies, cfg.lineHalfWidth ?? 0.4);
+    if (inRange && !blocked) {
+        es.flank = null;
+        if (es.cooldown <= 0) {
+            setMode(es, "attack");
+        }
         return; // чекає закінчення паузи, стоячи
     }
     let tx = ctx.playerX;
     let tz = ctx.playerZ;
+    if (blocked) {
+        // лінію вогню закрито своїм: біжимо на фланг, поки не відкриється, у вузькому місці (нема точки) чекаємо позаду
+        es.flankAge += dt;
+        if (es.flank === null || es.flankAge >= cfg.pathEveryS * 2) {
+            es.flank = pickFlankPoint(es, ctx, cfg);
+            es.flankAge = 0;
+        }
+        if (es.flank === null) {
+            return;
+        }
+        tx = es.flank.x;
+        tz = es.flank.z;
+        if (Math.hypot(tx - es.x, tz - es.z) < 0.25) {
+            es.flank = null;
+            return;
+        }
+    } else {
+        es.flank = null;
+    }
     if (!sees) {
         if (es.pathAge >= cfg.pathEveryS || es.path.length === 0) {
             const c0 = colOf(ctx.level, ctx.origin, es.x);
@@ -277,7 +443,7 @@ export function stepEnemy(es: EnemyState, ctx: AiContext, cfg: AiConfig, dt: num
         return;
     }
     const step = Math.min(vd, cfg.speed * dt);
-    const moved = moveWithCollision(ctx.level, ctx.origin, { x: es.x, z: es.z }, { x: es.x + (vx / vd) * step, z: es.z + (vz / vd) * step }, { radius: cfg.radius, isDoorOpen: ctx.isDoorOpen, circles: ctx.playerBlockR !== undefined ? [{ x: ctx.playerX, z: ctx.playerZ, r: ctx.playerBlockR }] : undefined });
+    const moved = moveWithCollision(ctx.level, ctx.origin, { x: es.x, z: es.z }, { x: es.x + (vx / vd) * step, z: es.z + (vz / vd) * step }, { radius: cfg.radius, isDoorOpen: ctx.isDoorOpen, circles: obstacleCircles(ctx, cfg) });
     es.x = moved.x;
     es.z = moved.z;
     es.moving = step > 1e-6;

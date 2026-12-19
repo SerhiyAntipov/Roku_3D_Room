@@ -14,7 +14,7 @@
  2. Вирівнює колір кадру 15 (спалах) під сусідні (16, 12, 11): тканина й чоботи окремо, спалах не чіпає.
  3. Масштаб 1:1 (стоячі постаті ~230 px). Підошви на рядку 248 полотна: для рядів 1-3 спільна лінія ряду (медіана), щоб підскок у бігу лишився; для падіння окремо по кадру.
     По горизонталі: за сіткою листа (вісь колонки на полотні в x = 55; для падіння 256x256 те саме відносно центра), лежачі кадри 22-25 за центром габаритів.
- 4. Нарізає кожен кадр на 8 смуг (16 px для полотна 128, 32 px для 256) у enemies/strips/.
+ 4. Нарізає кожен кадр на 4 смуги (32 px для полотна 128, 64 px для 256) у enemies/strips/ (ENEMY_STRIPS у config/enemies.ts).
 """
 import argparse
 import os
@@ -191,7 +191,7 @@ for old in os.listdir(sdir_root):
     if old.startswith("soldier_"):
         shutil.rmtree(os.path.join(sdir_root, old))
 
-STRIPS = 8
+STRIPS = 4
 for name, im in frames.items():
     im.save(os.path.join(enemies_dir, f"soldier_{name}.webp"), lossless=True)
     sw = im.width // STRIPS

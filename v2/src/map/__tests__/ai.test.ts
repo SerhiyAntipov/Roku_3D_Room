@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 import bunker1 from "../data/bunker1.json";
 import { compileMap } from "../compile";
-import { createEnemyState, findPath, hurtEnemy, lineOfSight, shotSoundDue, stepEnemy, type AiConfig, type AiContext } from "../ai";
+import { createEnemyState, findPath, fireLineBlocked, friendlyTargetBeyond, hurtEnemy, lineOfSight, pickFlankPoint, shotSoundDue, stepEnemy, type AiConfig, type AiContext } from "../ai";
 import type { CompiledMap, MapJson } from "../types";
 
 const KNOWN = ["brick", "testBL", "testTR", "door", "stone", "wood"];
@@ -159,5 +159,117 @@ describe("shotSoundDue (звук раніше за спалах)", () => {
         expect(shotSoundDue(es, { ...c, shotSoundLeadS: undefined })).toBe(false);
         es.t = 0.4;
         expect(shotSoundDue(es, { ...c, shotSoundLeadS: undefined })).toBe(true);
+    });
+});
+
+describe("свої на лінії вогню", () => {
+    const wcfg: AiConfig = { ...cfg, lineHalfWidth: 0.4, allyBlockR: 0.4, flankAnglesDeg: [40, -40, 70, -70], flankSeparationDeg: 20, friendlyChance: 0.35, friendlyDamage: 1, friendlyBeyond: 8 };
+    const P = cellCenter(28, 28); // гравець у великій залі (ряд 28)
+    const R = cellCenter(25, 28); // стрілець
+    const F = cellCenter(27, 28); // свій між ними
+    const ctxOf = (allies: { id: number; x: number; z: number }[], hits: number[], rand: () => number = () => 0, ally?: number[]): AiContext => ({ level, origin, playerX: P.x, playerZ: P.z, isDoorOpen: never, openDoor: () => undefined, rand, onPlayerHit: d => hits.push(d), allies, onAllyHit: (id, d) => ally?.push(id * 10 + d) });
+    const chasing = (x: number, z: number) => {
+        const es = createEnemyState(x, z, 3);
+        es.alerted = true;
+        es.mode = "chase";
+        es.t = 1;
+        es.cooldown = 0;
+        return es;
+    };
+
+    test("fireLineBlocked: союзник між ними блокує, збоку, за гравцем і за спиною не блокує", () => {
+        expect(fireLineBlocked(0, 0, 10, 0, [{ id: 1, x: 5, z: 0.2 }], 0.4)).toBe(true);
+        expect(fireLineBlocked(0, 0, 10, 0, [{ id: 1, x: 5, z: 1.5 }], 0.4)).toBe(false);
+        expect(fireLineBlocked(0, 0, 10, 0, [{ id: 1, x: 12, z: 0 }], 0.4)).toBe(false);
+        expect(fireLineBlocked(0, 0, 10, 0, [{ id: 1, x: -2, z: 0 }], 0.4)).toBe(false);
+    });
+
+    test("friendlyTargetBeyond: лише союзник за гравцем (у лоб), не між стрільцем і гравцем", () => {
+        expect(friendlyTargetBeyond(0, 0, 10, 0, [{ id: 7, x: 13, z: 0.1 }], 0.4, 8)).toBe(7);
+        expect(friendlyTargetBeyond(0, 0, 10, 0, [{ id: 7, x: 5, z: 0 }], 0.4, 8)).toBe(-1);
+        expect(friendlyTargetBeyond(0, 0, 10, 0, [{ id: 7, x: 25, z: 0 }], 0.4, 8)).toBe(-1);
+    });
+
+    test("задній ворог за своїм не стріляє, біжить на фланг", () => {
+        const es = chasing(R.x, R.z);
+        const ctx = ctxOf([{ id: 1, x: F.x, z: F.z }], []);
+        for (let i = 0; i < 12; i++) {
+            stepEnemy(es, ctx, wcfg, 0.05);
+        }
+        expect(es.mode).toBe("chase");
+        expect(es.flank).not.toBeNull();
+        expect(Math.abs(es.z - R.z)).toBeGreaterThan(0.3); // зійшов із лінії
+        expect(es.moving).toBe(true);
+    });
+
+    test("передній (за ним нікого між) стріляє, свій за спиною не заважає", () => {
+        const es = chasing(F.x, F.z);
+        stepEnemy(es, ctxOf([{ id: 2, x: R.x, z: R.z }], []), wcfg, 0.05);
+        expect(es.mode).toBe("attack");
+    });
+
+    test("у тісному місці (нема флангової точки) чекає позаду й не стріляє", () => {
+        const es = chasing(R.x, R.z);
+        const ctx = ctxOf([{ id: 1, x: F.x, z: F.z }], []);
+        const tight: AiConfig = { ...wcfg, flankAnglesDeg: [] };
+        for (let i = 0; i < 10; i++) {
+            stepEnemy(es, ctx, tight, 0.05);
+        }
+        expect(es.mode).toBe("chase");
+        expect(es.x).toBe(R.x);
+        expect(es.z).toBe(R.z);
+    });
+
+    test("свій увійшов на лінію під час серії: по гравцю не влучає", () => {
+        const es = chasing(R.x, R.z);
+        es.mode = "attack";
+        es.t = wcfg.shotTimesS[0] + 0.01;
+        const hits: number[] = [];
+        stepEnemy(es, ctxOf([{ id: 1, x: F.x, z: F.z }], hits), wcfg, 0.01);
+        expect(hits).toEqual([]);
+    });
+
+    test("дружній вогонь: промах зачіпає ворога за гравцем, при влучанні в гравця ні", () => {
+        const B = cellCenter(31, 28); // за гравцем
+        const seq = (v: number[]) => {
+            let i = 0;
+            return () => v[Math.min(i++, v.length - 1)];
+        };
+        const es = chasing(R.x, R.z);
+        es.mode = "attack";
+        es.t = wcfg.shotTimesS[0] + 0.01;
+        const hits: number[] = [];
+        const ally: number[] = [];
+        stepEnemy(es, ctxOf([{ id: 3, x: B.x, z: B.z }], hits, seq([0.99, 0]), ally), wcfg, 0.01);
+        expect(hits).toEqual([]);
+        expect(ally).toEqual([31]);
+        const es2 = chasing(R.x, R.z);
+        es2.mode = "attack";
+        es2.t = wcfg.shotTimesS[0] + 0.01;
+        const ally2: number[] = [];
+        stepEnemy(es2, ctxOf([{ id: 3, x: B.x, z: B.z }], hits, seq([0]), ally2), wcfg, 0.01);
+        expect(hits).toEqual([8]);
+        expect(ally2).toEqual([]);
+    });
+
+    test("колізія між ворогами: не заходить у союзника на шляху", () => {
+        const es = chasing(R.x, R.z);
+        const ally = { id: 1, x: R.x + 1.5, z: R.z };
+        const far = { ...wcfg, attackRange: 0.5 }; // щоб ішов до гравця, а не стояв
+        const ctx = ctxOf([ally], []);
+        for (let i = 0; i < 40; i++) {
+            stepEnemy(es, ctx, far, 0.05);
+            expect(Math.hypot(es.x - ally.x, es.z - ally.z)).toBeGreaterThan(0.6);
+        }
+    });
+
+    test("pickFlankPoint: точка з видимістю гравця й вільною лінією вогню, у вузькому місці null", () => {
+        const es = chasing(R.x, R.z);
+        const ctx = ctxOf([{ id: 1, x: F.x, z: F.z }], []);
+        const pt = pickFlankPoint(es, ctx, wcfg);
+        expect(pt).not.toBeNull();
+        expect(lineOfSight(level, origin, pt!.x, pt!.z, P.x, P.z, never)).toBe(true);
+        expect(fireLineBlocked(pt!.x, pt!.z, P.x, P.z, [{ id: 1, x: F.x, z: F.z }], 0.4)).toBe(false);
+        expect(pickFlankPoint(es, ctx, { ...wcfg, flankAnglesDeg: [] })).toBeNull();
     });
 });

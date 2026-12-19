@@ -52,13 +52,14 @@ import { loadMap } from "../map/load";
 import type { CompiledMap } from "../map/types";
 import { floorDecalRect } from "../map/decal";
 import { createEnemyState, hurtEnemy, lineOfSight, shotSoundDue, stepEnemy } from "../map/ai";
+import type { AllyRef } from "../map/ai";
 import { makeRng, pickSpawnCell } from "../map/spawn";
 import { rollLoot } from "../map/loot";
 import { aimAssistTurn, pickTarget, type AimTarget } from "../map/aim";
 import { autoKnifeIfEmpty, cycleWeapon, expireTemp, newWeaponState, pistolBackIfAmmo } from "../map/weapon-logic";
 import { KNIFE_IDX, PISTOL_IDX, WEAPON_BASE, WEAPON_VIEW, WEAPONS } from "../config/weapons";
 import type { EnemyState } from "../map/ai";
-import { ENEMIES_DISABLED, ENEMY_AI, ENEMY_CORPSE, ENEMY_LOOT, ENEMY_SPAWN, ENEMY_DEATH_FRAMES, ENEMY_DEATH_FRAME_S, ENEMY_PAIN_FRAME, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_SLOTS, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
+import { ENEMIES_DISABLED, ENEMY_AI, ENEMY_CORPSE, ENEMY_LOOT, ENEMY_SPAWN, ENEMY_DEATH_FRAMES, ENEMY_DEATH_FRAME_S, ENEMY_PAIN_FRAME, ENEMY_SHOOT_TIMELINE, ENEMY_STAND_FRAME, ENEMY_WALK_FRAME_S, PLAYER_STATS, ENEMY_BASE_ROW, ENEMY_DECAL, ENEMY_FRAME_INFO, ENEMY_FRAMES, ENEMY_WALK_FRAMES, enemyFrameIndex, ENEMY_MAX_DIST, ENEMY_STRIPS, ENEMY_TYPES, KNOWN_ENEMIES } from "../config/enemies";
 import { CROSSHAIR, MUSIC, STATUS_BAR } from "../config/hud";
 import { getRegistry } from "@roku-sdk/rsg-ts/runtime";
 import { LOADING, MENU_COLUMNS, MENU_GEOMETRY, MENU_HELP, MENU_ITEMS, MENU_LAYOUT, SETTINGS_KEY, SETTINGS_SECTION } from "../config/settings";
@@ -132,6 +133,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
     const N_MAP = LEVEL.enemies.length;
     const POOL_TYPE = Object.keys(ENEMY_SPAWN.types)[0] ?? "soldier";
     const ENEMIES = [...(ENEMIES_DISABLED ? [] : LEVEL.enemies), ...Array.from({ length: ENEMY_SPAWN.poolSize }, () => ({ type: POOL_TYPE, col: 0, row: 0, x: 0, z: 0 }))];
+    const ENEMY_SLOT_COUNT = ENEMIES.length; // слотів на тип = усіх ворогів у грі: кожен, хто в камері, має слот і малюється завжди (без ліміту видимих)
     const inactiveState = (): EnemyState => ({ ...createEnemyState(0, 0, 0), mode: "dead", t: 999 });
     const actorX = new Float64Array(ENEMIES.length);
     const actorZ = new Float64Array(ENEMIES.length);
@@ -203,6 +205,9 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
     // кеш останніх записаних значень вузла (x, y, ширина, висота): однакові значення не пишемо (запис поля ≈ виклик у рендер)
     const NO_VAL = -99999;
     const lastVals: Int32Array[][] = NAMES.map((_, ni) => LEVELS.map((l, L) => new Int32Array(l.n * capOf(ni, L) * 4).fill(NO_VAL)));
+    let eCalls = 0; // діагностика: викликів drawEnemies і записів полів ворогів за секунду
+    let eSets = 0;
+    let inEnemyDraw = false;
     let writes = 0; // записів полів за секунду
     let skips = 0; // пропущених (значення не змінилось)
     const usedNow: number[][] = NAMES.map(() => new Array(NL).fill(0)); // зайнято слотів у цьому кадрі
@@ -627,6 +632,20 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
         showStats();
         say("Respawn");
     };
+    const allyBuf: AllyRef[] = []; // союзники поточного ворога (вигляд на пул, без нових об'єктів щокадру)
+    const allyPool: AllyRef[] = [];
+    /** Дружній вогонь: промах ворога влучив у ворога id (у лоб); без очок і здобичі гравцеві. */
+    const hurtAlly = (id: number, damage: number): void => {
+        const es = enemyState[id];
+        if (hurtEnemy(es, damage)) {
+            deathSpace[id] = spaceAt(SPACES, actorX[id], actorZ[id]);
+            playSfx("enemyDeath", actorX[id], actorZ[id]);
+        } else {
+            playSfx("enemyPain", actorX[id], actorZ[id]);
+        }
+        console.log(`[v2] friendly fire enemy=${id} hp=${es.hp}`);
+        dirty = true;
+    };
     const onPlayerHit = (damage: number): void => {
         if (playerDead || immortal) {
             return;
@@ -653,6 +672,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
 
     // Цілі для автоприцілювання: масив оновлюється на місці (без виділення пам'яті щокадру)
     const aimTargets: AimTarget[] = ENEMIES.map(() => ({ x: 0, z: 0, half: 0, assist: 0, alive: false }));
+    const enemyDrawn = new Uint8Array(ENEMIES.length); // які вороги намальовані в останньому кадрі: цілитись можна лише в тих, кого видно
     const refreshAimTargets = (): void => {
         for (let a = 0; a < ENEMIES.length; a++) {
             const ty = ENEMY_TYPES[ENEMIES[a].type];
@@ -661,7 +681,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
             t.z = actorZ[a];
             t.half = (ty?.width ?? 0.8) * PLAYER_STATS.hitHalfWidthFactor;
             t.assist = ty?.autoAim ?? 0;
-            t.alive = actorActive[a] === 1 && enemyState[a].mode !== "dead";
+            t.alive = actorActive[a] === 1 && enemyState[a].mode !== "dead" && enemyDrawn[a] === 1;
         }
     };
 
@@ -1250,7 +1270,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
 
     // скільки подій готовності чекаємо на екрані завантаження (постери стін, предметів, ворогів, зброї, панелі; звуки; музика)
     const totalLoadCount = (): number =>
-        NODES + 2 + ITEM_TYPE_KEYS.length * ITEM_SLOTS_PER_TYPE * (2 * ITEM_STRIPS + 2) + ENEMY_TYPE_KEYS.length * ENEMY_SLOTS * NF * ENEMY_STRIPS + WEAPONS.length * 10 + 1 + SFX_CORE.length + 1;
+        NODES + 2 + ITEM_TYPE_KEYS.length * ITEM_SLOTS_PER_TYPE * (2 * ITEM_STRIPS + 2) + ENEMY_TYPE_KEYS.length * ENEMY_SLOT_COUNT * NF * ENEMY_STRIPS + WEAPONS.length * 10 + 1 + SFX_CORE.length + 1;
     let running = true;
     let lastFrame = Date.now();
     const t0 = Date.now();
@@ -1446,15 +1466,18 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
         if (vals[base + 2] !== w) {
             vals[base + 2] = w;
             setProp(node, "width", w);
+            eSets += inEnemyDraw ? 1 : 0;
         }
         if (vals[base + 3] !== h) {
             vals[base + 3] = h;
             setProp(node, "height", h);
+            eSets += inEnemyDraw ? 1 : 0;
         }
         if (vals[base] !== x || vals[base + 1] !== y) {
             vals[base] = x;
             vals[base + 1] = y;
             setProp(node, "translation", [x, y]);
+            eSets += inEnemyDraw ? 1 : 0;
         }
     };
     const drawItems = (nowMs: number, cyv: number, syv: number, camX: number, camZ: number): void => {
@@ -1597,19 +1620,19 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
         }
     };
 
-    // --- Вороги: ENEMY_SLOTS слотів на тип; у слоті по ENEMY_STRIPS смуг на кожен із кадрів (ENEMY_FRAMES), показується один кадр ---
+    // --- Вороги: ENEMY_SLOT_COUNT слотів на тип; у слоті по ENEMY_STRIPS смуг на кожен із кадрів (ENEMY_FRAMES), показується один кадр ---
     const ENEMY_TYPE_KEYS = Object.keys(ENEMY_TYPES);
     const enemyTypeIdx = ENEMIES.map(en => ENEMY_TYPE_KEYS.indexOf(en.type));
     const NF = ENEMY_FRAMES.length;
-    const enemyNodes: (DomNode | undefined)[][][][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOTS }, () => Array.from({ length: NF }, () => new Array(ENEMY_STRIPS).fill(undefined))));
-    const enemyShown: boolean[][][][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOTS }, () => Array.from({ length: NF }, () => new Array(ENEMY_STRIPS).fill(false))));
-    const enemyVals: Int32Array[][][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOTS }, () => Array.from({ length: NF }, () => new Int32Array(ENEMY_STRIPS * 4).fill(NO_VAL))));
-    const enemyShadowNodes: (DomNode | undefined)[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOTS).fill(undefined));
-    const enemyShadowShown: boolean[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOTS).fill(false));
-    const enemyShadowVals: Int32Array[][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOTS }, () => new Int32Array(4).fill(NO_VAL)));
-    const enemyFrameShown: number[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOTS).fill(-1)); // який кадр слота зараз показаний
-    const enemyOpa: Float64Array[][][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOTS }, () => Array.from({ length: NF }, () => new Float64Array(ENEMY_STRIPS).fill(1)))); // кеш прозорості смуг
-    const enemyShadowOpa: number[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOTS).fill(1));
+    const enemyNodes: (DomNode | undefined)[][][][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOT_COUNT }, () => Array.from({ length: NF }, () => new Array(ENEMY_STRIPS).fill(undefined))));
+    const enemyShown: boolean[][][][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOT_COUNT }, () => Array.from({ length: NF }, () => new Array(ENEMY_STRIPS).fill(false))));
+    const enemyVals: Int32Array[][][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOT_COUNT }, () => Array.from({ length: NF }, () => new Int32Array(ENEMY_STRIPS * 4).fill(NO_VAL))));
+    const enemyShadowNodes: (DomNode | undefined)[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOT_COUNT).fill(undefined));
+    const enemyShadowShown: boolean[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOT_COUNT).fill(false));
+    const enemyShadowVals: Int32Array[][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOT_COUNT }, () => new Int32Array(4).fill(NO_VAL)));
+    const enemyFrameShown: number[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOT_COUNT).fill(-1)); // який кадр слота зараз показаний
+    const enemyOpa: Float64Array[][][] = ENEMY_TYPE_KEYS.map(() => Array.from({ length: ENEMY_SLOT_COUNT }, () => Array.from({ length: NF }, () => new Float64Array(ENEMY_STRIPS).fill(1)))); // кеш прозорості смуг
+    const enemyShadowOpa: number[][] = ENEMY_TYPE_KEYS.map(() => new Array(ENEMY_SLOT_COUNT).fill(1));
     const enemyUsed: number[] = ENEMY_TYPE_KEYS.map(() => 0);
     const enemyUsedPrev: number[] = ENEMY_TYPE_KEYS.map(() => 0);
     // Демонстраційний цикл (етап 1): послідовність кадрів і тривалість, с; для кожного ворога зі зсувом у часі
@@ -1673,26 +1696,47 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
             }
         }
     };
+    const enemyPick = ENEMY_TYPE_KEYS.map(() => 0);
+    const spriteKeep = new Uint8Array(1024);
     const drawEnemies = (nowMs: number, cyv: number, syv: number, camX: number, camZ: number): void => {
         enemyUsed.fill(0);
-        for (let r = spanRes.spriteCount - 1; r >= 0; r--) {
+        enemyPick.fill(0);
+        enemyDrawn.fill(0);
+        eCalls++;
+        inEnemyDraw = true;
+        // слоти дістаються НАЙБЛИЖЧИМ ворогам (spans дає від ближнього до дальнього); далі малюємо від дальнього до ближнього, щоб порядок накладання лишився
+        const n = Math.min(spanRes.spriteCount, spriteKeep.length);
+        for (let r = 0; r < n; r++) {
+            spriteKeep[r] = 0;
             const id = spanRes.spriteIds[r];
             if (id < ITEMS.length) {
-                continue; // предмет, не ворог
+                continue;
             }
             const a = id - ITEMS.length;
             const t = enemyTypeIdx[a];
-            if (t < 0 || enemyUsed[t] >= ENEMY_SLOTS) {
+            if (t < 0 || enemyPick[t] >= ENEMY_SLOT_COUNT) {
                 continue;
             }
+            const zs0 = (actorX[a] - camX) * syv + (actorZ[a] - camZ) * cyv;
+            if (zs0 <= NEAR_PLANE || zs0 > ENEMY_MAX_DIST) {
+                continue;
+            }
+            spriteKeep[r] = 1;
+            enemyPick[t]++;
+        }
+        for (let r = n - 1; r >= 0; r--) {
+            if (spriteKeep[r] === 0) {
+                continue;
+            }
+            const id = spanRes.spriteIds[r];
+            const a = id - ITEMS.length;
+            const t = enemyTypeIdx[a];
             const ty = ENEMY_TYPES[ENEMIES[a].type];
             const dx = actorX[a] - camX;
             const dz = actorZ[a] - camZ;
             const zs = dx * syv + dz * cyv;
-            if (zs <= NEAR_PLANE || zs > ENEMY_MAX_DIST) {
-                continue;
-            }
             const slot = enemyUsed[t]++;
+            enemyDrawn[a] = 1;
             const frame = enemyFrameOf(nowMs, a);
             const sxc = CX + ((dx * cyv - dz * syv) / zs) * FOV;
             const finfo = ENEMY_FRAME_INFO[frame];
@@ -1784,6 +1828,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
             }
             enemyUsedPrev[t] = enemyUsed[t];
         }
+        inEnemyDraw = false;
         if (spanRes.spriteCount > ITEMS.length) {
             dirty = true; // вороги анімуються: кадр перемальовується й коли камера стоїть
         }
@@ -1899,7 +1944,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
             if (AUTO_DOORS.enabled) {
                 updateAutoDoors(dt);
             }
-            const ctx = { level: LEVEL, origin: MAP.origin, playerX: camX, playerZ: camZ, playerBlockR: 0, isDoorOpen: isDoorOpenAt, rand: Math.random, onPlayerHit, openDoor: (col: number, row: number): void => {
+            const ctx = { level: LEVEL, origin: MAP.origin, playerX: camX, playerZ: camZ, playerBlockR: 0, isDoorOpen: isDoorOpenAt, rand: Math.random, onPlayerHit, allies: allyBuf, onAllyHit: hurtAlly, openDoor: (col: number, row: number): void => {
                 const di = DOOR_CELLS.findIndex(d => d.col === col && d.row === row);
                 if (di >= 0 && !doorCellOpen[di]) {
                     doorCellOpen[di] = true;
@@ -1909,6 +1954,18 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
             } };
             for (let a = 0; a < ENEMIES.length; a++) {
                 const es = enemyState[a];
+                // інші живі ворогі: лінія вогню, колізії, розхід на фланги
+                let nAllies = 0;
+                for (let b = 0; b < ENEMIES.length; b++) {
+                    if (b !== a && actorActive[b] === 1 && enemyState[b].mode !== "dead") {
+                        const r = allyPool[nAllies] ?? (allyPool[nAllies] = { id: 0, x: 0, z: 0 });
+                        allyBuf[nAllies++] = r;
+                        r.id = b;
+                        r.x = actorX[b];
+                        r.z = actorZ[b];
+                    }
+                }
+                allyBuf.length = nAllies;
                 if (es.mode === "dead" && actorActive[a] === 1) {
                     if (fadeAt[a] < 0 && es.t >= ENEMY_CORPSE.minS && (ENEMY_CORPSE.mode === "leaveSpace" ? spaceAt(SPACES, camX, camZ) !== deathSpace[a] : ENEMY_CORPSE.mode === "timer" ? es.t > ENEMY_CORPSE.afterS : false)) {
                         fadeAt[a] = es.t; // умова зникнення виконана: починаємо розчиняти
@@ -2134,6 +2191,19 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
         if (now - secStart >= 1000) {
             const lv = cellsPerLevel.join("/");
             setHud(`FPS ${framesThisSec}  NODES ${visibleCount}  LOD ${LEVEL_STRIPS.join("/")}=${lv}  FACES ${spanRes.count}  OVF ${overflow}`);
+            {
+                // діагностика ворогів: id:режим/t/пауза/ходить/фланг/dist (лише живі й активні)
+                const parts: string[] = [];
+                for (let e = 0; e < ENEMIES.length; e++) {
+                    const q = enemyState[e];
+                    if (actorActive[e] === 1 && q.mode !== "dead") {
+                        parts.push(`${e}:${q.mode}/t${q.t.toFixed(2)}/cd${q.cooldown.toFixed(2)}/${q.moving ? "mv" : "st"}/${q.flank ? "fl" : "-"}/d${Math.hypot(q.x - camX, q.z - camZ).toFixed(1)}`);
+                    }
+                }
+                console.log(`[v2] enemies ${parts.join(" ")} eCalls=${eCalls} eSets=${eSets} shown=${enemyFrameShown[0].join(",")}`);
+                eCalls = 0;
+                eSets = 0;
+            }
             console.log(`[v2] sfxBusy=${Object.keys(sfxPlaying).length} fps=${framesThisSec} setMs=${tSet} castMs=${tCast} maxWork=${maxWork} maxGap=${maxGap} writes=${writes} skips=${skips} visible=${visibleCount}/${NODES} levels=${lv} camZ=${camZ.toFixed(2)} yaw=${(yaw / DEG).toFixed(1)} camX=${camX.toFixed(2)} mode=${auto ? "auto" : "manual"}`);
             if (auto && tour !== undefined) {
                 lapFps.push(framesThisSec);
@@ -2239,7 +2309,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
             {/* Вороги: тіні, потім смуги кадрів (кожен кадр свій набір вузлів, показується один) */}
             <group>
                 {ENEMY_TYPE_KEYS.map((_, t) =>
-                    Array.from({ length: ENEMY_SLOTS }, (_s, slot) => (
+                    Array.from({ length: ENEMY_SLOT_COUNT }, (_s, slot) => (
                         <poster
                             ref={(n: DomNode) => {
                                 enemyShadowNodes[t][slot] = n;
@@ -2273,7 +2343,7 @@ const World = (props: { inputs: Inputs; outputs: Outputs; map: CompiledMap; sour
             </group>
             <group>
                 {ENEMY_TYPE_KEYS.map((type, t) =>
-                    Array.from({ length: ENEMY_SLOTS }, (_s, slot) =>
+                    Array.from({ length: ENEMY_SLOT_COUNT }, (_s, slot) =>
                         ENEMY_FRAMES.map((fname, f) =>
                             Array.from({ length: ENEMY_STRIPS }, (_k, k) => (
                                 <poster

@@ -7,14 +7,14 @@ export interface EnemyType {
     width: number;
     height: number;
     hp: number;
-    /** Радіус тіла, клітинки: гравець (радіус PLAYER.radiusCells) не може підійти до центра ворога ближче за bodyRadius + свій радіус (0.75 + 0.25 = 1 клітинка). Мертві не блокують. */
+    /** Радіус тіла, клітинки: гравець (радіус PLAYER.radiusCells) не може підійти до центра ворога ближче за bodyRadius + свій радіус (1.0 + 0.25 = 1.25 клітинки; було 0.75 + 0.25 = 1.0, пробували 1.8 і 1.5). Мертві не блокують. */
     bodyRadius: number;
     /** Автоприцілювання для цього ворога: множник кута допомоги 0..1 (0 вимикає допомогу для нього; див. AUTO_AIM у controls.ts). */
     autoAim: number;
 }
 
 export const ENEMY_TYPES: Record<string, EnemyType> = {
-    soldier: { label: "soldier", width: 0.8, height: 1.6, hp: 3, bodyRadius: 0.75, autoAim: 1 }
+    soldier: { label: "soldier", width: 0.8, height: 1.6, hp: 3, bodyRadius: 1.0, autoAim: 1 }
 };
 
 export const KNOWN_ENEMIES = Object.keys(ENEMY_TYPES);
@@ -26,9 +26,8 @@ export type EnemyFrame = (typeof ENEMY_FRAMES)[number];
 export const ENEMY_WALK_FRAMES: number[] = ENEMY_FRAMES.map((n, i) => (n.startsWith("walk") ? i : -1)).filter(i => i >= 0);
 export const enemyFrameIndex = (name: EnemyFrame): number => ENEMY_FRAMES.indexOf(name);
 
-export const ENEMY_STRIPS = 8; // смуг на кадр
-export const ENEMY_SLOTS = 2; // скільки ворогів одного типу показується одночасно
-export const ENEMY_MAX_DIST = 30;
+export const ENEMY_STRIPS = 4; // смуг на кадр (було 8: вдвічі менше вузлів при більше слотів)
+export const ENEMY_MAX_DIST = 60; // дальність показу ворога = дальність видимості стін (VIS_MAX_DIST): хто в камері, той малюється
 export const ENEMY_BASE_ROW = 248 / 256;
 
 /** minTilt: найменша видима висота декалі від природної (ширина × висота/ширина полотна): справжня перспектива з низької камери стискає тіло в смужку, цей поріг лишає його читабельним. */
@@ -96,7 +95,16 @@ export const ENEMY_AI = {
     pathEveryS: 0.5,
     painS: 0.35,
     /** Звук пострілу стартує раніше за спалах на цей час, с: SoundEffect на Roku запускається із затримкою ~0.1 с. */
-    shotSoundLeadS: 0.1
+    shotSoundLeadS: 0.1,
+    /** Свої на лінії вогню: півширина лінії; радіус кола союзника (мінімальна відстань між ворогами = allyBlockR + radius); кути й розділення флангів, градуси. */
+    lineHalfWidth: 0.4,
+    allyBlockR: 0.4,
+    flankAnglesDeg: [40, -40, 70, -70, 100, -100],
+    flankSeparationDeg: 20,
+    /** Дружній вогонь: промах (поза гравцем) зачіпає ворога ЗА гравцем у лоб; ворог між стрільцем і гравцем вогонь не веде (спина). hp ворога 3. */
+    friendlyChance: 0.35,
+    friendlyDamage: 1,
+    friendlyBeyond: 8
 };
 
 /**
@@ -136,10 +144,10 @@ export const ENEMY_SPAWN: {
     enabled: !ENEMIES_DISABLED,
     mode: "trickle",
     poolSize: 10, // слотів резерву під появу (разом з ворогами карти)
-    maxAlive: 6, // скільки ворогів живих одночасно (разом з ворогами карти) для появи
+    maxAlive: 10, // скільки ворогів живих одночасно (разом з ворогами карти) для появи (тест: 10; було 6)
     maxTotal: 0, // усього поява за гру; 0 = без обмеження
-    intervalS: [8, 15],
-    initialDelayS: 10,
+    intervalS: [2, 4], // тест: часта поява, щоб швидко набралось 10 (було [8, 15])
+    initialDelayS: 2,
     minDistCells: 10,
     maxDistCells: 40,
     minGapCells: 2,
